@@ -27,8 +27,8 @@ ${missingPartsContext}
 
 SCORING DISTRIBUTION PRINCIPLE:
 - You MUST utilize the entire 0–75 scoring scale dynamically. Do not compress advanced speakers into middle bands.
-- Distinguish clearly between an Average Speaker (50–57) and an Advanced/High-Performing Speaker (58–68+):
-  - **Average Speaker (50–57)**: Simple/routine sentence structures, occasional hesitation, basic vocabulary, noticeable grammar slips (e.g., tense/agreement), moderate pronunciation clarity. (Note: Threshold raised 5 points from standard to reflect 10% generosity.)
+- Distinguish clearly between an Average Speaker (45–52) and an Advanced/High-Performing Speaker (55–68+):
+  - **Average Speaker (45–52)**: Simple/routine sentence structures, occasional hesitation, basic vocabulary, noticeable grammar slips (e.g., tense/agreement), moderate pronunciation clarity.
 
 PAUSE RULE: Pauses shorter than 2 seconds are considered natural thinking time and are completely acceptable. Do NOT penalize any pause that lasts less than 2 seconds under Fluency & Coherence or any other criterion.
 
