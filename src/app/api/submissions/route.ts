@@ -60,6 +60,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid or inactive passcode' }, { status: 403 });
     }
 
+    const resolvedProgramme = session.programme === 'IELTS' ? 'IELTS' : session.programme === 'GRAMMAR' ? 'GRAMMAR' : 'CEFR';
+    evaluation.programme = resolvedProgramme;
+
     // 1. Insert the submission
     const { data: submissionData, error: submissionError } = await supabase
       .from('submissions')
@@ -68,8 +71,13 @@ export async function POST(req: NextRequest) {
         group_name: groupName,
         teacher_name: teacherName,
         passcode_used: session.passcode,   // use the server-verified passcode, not client input
+        programme: resolvedProgramme,
         overall_score: overallScore,
         overall_band: overallBand,
+        fluency_score: fluencyScore ?? 0,
+        lexical_score: lexicalScore ?? 0,
+        grammar_score: grammarScore ?? 0,
+        pronunciation_score: pronunciationScore ?? 0,
         evaluation_data: evaluation
       })
       .select('id')

@@ -70,6 +70,7 @@ export default function ExamSessionPage() {
   const [waveform, setWaveform] = useState<number[]>(Array(24).fill(4));
   const [timerKey, setTimerKey] = useState(0); // used to reset timer on skip
   const [allowSkip, setAllowSkip] = useState(true);
+  const [programme, setProgramme] = useState<'CEFR' | 'IELTS'>('CEFR');
   const [isRestoring, setIsRestoring] = useState(true);
   const [isReadingQuestion, setIsReadingQuestion] = useState(false);
   const waveAnimRef = useRef<NodeJS.Timeout | null>(null);
@@ -84,7 +85,7 @@ export default function ExamSessionPage() {
 
   // --- TTS ---
   useEffect(() => {
-    if (isRestoring) return;
+    if (isRestoring || !question) return;
 
     // Cancel any ongoing speech when question or phase changes
     window.speechSynthesis.cancel();
@@ -188,7 +189,7 @@ export default function ExamSessionPage() {
       setIsReadingQuestion(false);
       window.speechSynthesis.cancel();
     };
-  }, [question.id, question.text, phase, ttsVoice, isRestoring]);
+  }, [question?.id, question?.text, phase, ttsVoice, isRestoring]);
   // Verify session and load questions
   useEffect(() => {
     if (hasCheckedSession.current) return;
@@ -203,6 +204,7 @@ export default function ExamSessionPage() {
       
       const session = JSON.parse(sessionStr);
       setAllowSkip(session.allowSkip ?? true);
+      setProgramme(session.programme === 'IELTS' ? 'IELTS' : 'CEFR');
 
       try {
         const configRes = await fetch('/api/config');
@@ -628,9 +630,10 @@ export default function ExamSessionPage() {
 
 
   // Part info
-  const currentPart = EXAM_PARTS.find((p) => p.part === question.part) || { label: 'Part', description: 'Speaking Exam', color: 'bg-slate-50 dark:bg-slate-950 dark:bg-slate-950 ', questionRange: '' };
-  const partIndex = EXAM_PARTS.findIndex((p) => p.part === question.part);
-  const progressPercent = (currentIndex / EXAM_QUESTIONS.length) * 100;
+  const visibleParts = programme === 'IELTS' ? EXAM_PARTS.filter((p) => p.part !== 'part1_2') : EXAM_PARTS;
+  const currentPart = visibleParts.find((p) => p.part === question?.part) || EXAM_PARTS.find((p) => p.part === question?.part) || { label: 'Part', description: 'Speaking Exam', color: 'bg-slate-50 dark:bg-slate-950 dark:bg-slate-950 ', questionRange: '' };
+  const partIndex = visibleParts.findIndex((p) => p.part === question?.part);
+  const progressPercent = examQuestions.length > 0 ? (currentIndex / examQuestions.length) * 100 : 0;
 
   if (!question || isRestoring) {
     return (
@@ -640,6 +643,11 @@ export default function ExamSessionPage() {
     );
   }
 
+  const hasDebateColumns = Boolean(
+    question.tableData &&
+      ((question.tableData.forPoints?.length ?? 0) > 0 || (question.tableData.againstPoints?.length ?? 0) > 0)
+  );
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 dark:bg-slate-950 flex flex-col">
       {/* ---- Top Navigation Bar ---- */}
@@ -647,7 +655,7 @@ export default function ExamSessionPage() {
         <div className="max-w-3xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
           {/* Part progress indicators */}
           <div className="flex items-center gap-2">
-            {EXAM_PARTS.map((part, idx) => (
+            {visibleParts.map((part, idx) => (
               <div key={part.part} className="flex items-center gap-1.5">
                 <div
                   className={`flex items-center justify-center w-8 h-8 rounded-full text-xs font-bold transition-all ${partIndex === idx
@@ -659,7 +667,7 @@ export default function ExamSessionPage() {
                 >
                   {partIndex > idx ? '✓' : idx + 1}
                 </div>
-                {idx < EXAM_PARTS.length - 1 && (
+                {idx < visibleParts.length - 1 && (
                   <div className={`w-6 h-0.5 rounded-full ${partIndex > idx ? 'bg-teal-400' : 'bg-slate-200 dark:bg-slate-700 dark:bg-slate-700 '}`} />
                 )}
               </div>
@@ -668,9 +676,8 @@ export default function ExamSessionPage() {
 
           {/* Q counter */}
           <div className="flex items-center gap-4">
-            
             <div className="text-xs text-muted-foreground font-medium bg-slate-100 dark:bg-slate-800 dark:bg-slate-800 px-3 py-1.5 rounded-lg">
-              Q {currentIndex + 1} / {EXAM_QUESTIONS.length}
+              Q {currentIndex + 1} / {examQuestions.length}
             </div>
           </div>
         </div>
@@ -679,7 +686,7 @@ export default function ExamSessionPage() {
         <div className="h-1 bg-slate-100 dark:bg-slate-800 dark:bg-slate-800 ">
           <div
             className="h-full bg-teal-500 transition-all duration-500"
-            style={{ width: `${progressPercent}%` }}
+            style={{ width: `${Math.min(100, progressPercent)}%` }}
           />
         </div>
       </header>
@@ -736,7 +743,9 @@ export default function ExamSessionPage() {
                   </div>
                   <div className="flex items-center gap-4 bg-slate-50 dark:bg-slate-950 dark:bg-slate-950 p-4 rounded-xl border border-slate-100 dark:border-slate-800 dark:border-slate-800 shadow-sm opacity-80">
                     <Loader2 className="w-6 h-6 text-amber-500 animate-spin shrink-0" />
-                    <span className="font-medium text-slate-700 dark:text-slate-300 dark:text-slate-300 ">Analyzing CEFR criteria...</span>
+                    <span className="font-medium text-slate-700 dark:text-slate-300 dark:text-slate-300 ">
+                      {programme === 'IELTS' ? 'Analyzing IELTS Band Descriptors...' : 'Analyzing CEFR criteria...'}
+                    </span>
                   </div>
                 </div>
               </>
@@ -745,12 +754,12 @@ export default function ExamSessionPage() {
         )}
 
         <div className="w-full max-w-2xl">
-          {question.part === 'part3' ? (
-            // ================= PART 3 TARGET LAYOUT (GREEN THEME) =================
+          {question.part === 'part3' && programme !== 'IELTS' ? (
+            // ================= CEFR PART 3 DEBATE LAYOUT (GREEN THEME) =================
             <div className="flex flex-col gap-6 fade-in w-full max-w-4xl mx-auto">
               {/* Question Text */}
-              <h2 className="text-2xl font-bold text-emerald-800">
-                {question.text.split('\n')[0]} {/* Assuming the first line is the prompt */}
+              <h2 className="text-2xl font-bold text-emerald-800 dark:text-emerald-400 whitespace-pre-line">
+                {question.text}
               </h2>
 
               {/* Badges & Timer Row */}
@@ -783,7 +792,9 @@ export default function ExamSessionPage() {
                       </span>
                       <div className="flex items-center gap-2 ml-4">
                         {allowSkip && <Button onClick={skipPrep} variant="outline" size="sm" className="h-8 rounded-full text-xs">Skip Prep</Button>}
-                        <Button onClick={advanceQuestion} variant="destructive" size="sm" className="h-8 rounded-full text-xs">Finish Exam</Button>
+                        <Button onClick={advanceQuestion} variant="destructive" size="sm" className="h-8 rounded-full text-xs">
+                          {currentIndex === examQuestions.length - 1 ? 'Finish Exam' : 'Next Question'}
+                        </Button>
                       </div>
                     </div>
                   )}
@@ -791,14 +802,18 @@ export default function ExamSessionPage() {
                     <div className="flex-1 max-w-md bg-white dark:bg-slate-900 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 dark:border-slate-700 shadow-sm rounded-full h-12 flex items-center px-6 gap-2">
                       <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
                       <span className="text-teal-700 font-bold text-sm flex-1">Recording...</span>
-                      {allowSkip && <Button onClick={advanceQuestion} variant="outline" size="sm" className="h-8 rounded-full text-xs bg-emerald-50 dark:bg-emerald-950 dark:bg-emerald-950 text-emerald-700 border-emerald-200 hover:bg-emerald-100">Finish Exam</Button>}
+                      {allowSkip && (
+                        <Button onClick={advanceQuestion} variant="outline" size="sm" className="h-8 rounded-full text-xs bg-emerald-50 dark:bg-emerald-950 dark:bg-emerald-950 text-emerald-700 border-emerald-200 hover:bg-emerald-100">
+                          {currentIndex === examQuestions.length - 1 ? 'Finish Exam' : 'Next Question'}
+                        </Button>
+                      )}
                     </div>
                   )}
                 </div>
               </div>
 
               {/* Columns */}
-              {question.tableData && (
+              {hasDebateColumns && question.tableData && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-2">
                   {/* FOR Column */}
                   <div className="border-2 border-emerald-500 rounded-xl p-5 bg-white dark:bg-slate-900 dark:bg-slate-900 shadow-sm relative">

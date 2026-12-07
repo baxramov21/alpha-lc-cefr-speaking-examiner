@@ -115,11 +115,16 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Inject early-finish timing context for Part 2 and Part 3
+    // Inject early-finish timing context (Part 2 & Part 3 for CEFR; Part 2 long-turn only for IELTS)
     const earlyFinishNotes: string[] = [];
     const earlyFinishGraceSeconds = programme === 'IELTS' ? 30 : 15;
     for (const [groupId, duration] of Object.entries(recordingDurations)) {
-      if (groupId.startsWith('part2') || groupId.startsWith('part3')) {
+      const shouldCheckEarlyFinish =
+        programme === 'IELTS'
+          ? groupId.startsWith('part2')
+          : groupId.startsWith('part2') || groupId.startsWith('part3');
+
+      if (shouldCheckEarlyFinish) {
         const secondsEarly = PART2_3_TIME_LIMIT - duration;
         if (secondsEarly > 0) {
           const partLabel = groupId.startsWith('part2') ? 'Part 2' : 'Part 3';
@@ -146,6 +151,7 @@ export async function POST(req: NextRequest) {
     const rawText = response.text();
 
     const evaluationJSON = cleanJsonResponse(rawText);
+    evaluationJSON.programme = programme === 'IELTS' ? 'IELTS' : 'CEFR';
 
     if (programme === 'IELTS') {
       // Normalize IELTS format to internal format

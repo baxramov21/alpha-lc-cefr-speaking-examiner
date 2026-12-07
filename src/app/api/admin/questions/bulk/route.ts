@@ -3,7 +3,7 @@ import { supabaseAdmin as supabase } from '@/lib/supabase';
 import { z } from 'zod';
 
 const createQuestionSchema = z.object({
-  part: z.enum(['part1', 'part1_2', 'part2', 'part3', 'task1', 'task1_2', 'task2']),
+  part: z.enum(['part1', 'part1_2', 'part2', 'part3', 'task1', 'task1_1', 'task1_2', 'task2']),
   question_type: z.enum(['standard', 'image', 'debate']).optional().default('standard'),
   text: z.string().min(1).max(2000),
   prep_seconds: z.number().int().min(0).max(300).optional(),
@@ -36,15 +36,24 @@ export async function POST(req: NextRequest) {
     for (let item of raw) {
       // Normalize camelCase to snake_case for flexibility
       if (item.questionType) { item.question_type = item.questionType; delete item.questionType; }
-      if (item.prepSeconds) { item.prep_seconds = item.prepSeconds; delete item.prepSeconds; }
-      if (item.speakSeconds) { item.speak_seconds = item.speakSeconds; delete item.speakSeconds; }
+      if (item.prepSeconds !== undefined) { item.prep_seconds = item.prepSeconds; delete item.prepSeconds; }
+      if (item.speakSeconds !== undefined) { item.speak_seconds = item.speakSeconds; delete item.speakSeconds; }
       if (item.imageUrl) { item.image_url = item.imageUrl; delete item.imageUrl; }
       if (item.tableData) { item.table_data = item.tableData; delete item.tableData; }
 
       const parsed = createQuestionSchema.safeParse(item);
       if (parsed.success) {
         const part = parsed.data.part;
-        const defaultTimings = timingsMap[part] || { prep_seconds: 30, speak_seconds: 120 };
+        const itemProgramme = parsed.data.programme || 'CEFR';
+        const timingKey = itemProgramme === 'IELTS' ? `ielts_${part}` : part;
+        const fallbackTimings = itemProgramme === 'IELTS'
+          ? (part === 'part1'
+              ? { prep_seconds: 5, speak_seconds: 25 }
+              : part === 'part2'
+                ? { prep_seconds: 60, speak_seconds: 120 }
+                : { prep_seconds: 5, speak_seconds: 45 })
+          : { prep_seconds: 30, speak_seconds: 120 };
+        const defaultTimings = timingsMap[timingKey] || fallbackTimings;
 
         validQuestions.push({
           ...parsed.data,
@@ -62,14 +71,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `Validation failed for all items. Example error on item 1: ${firstErrorMsg}` }, { status: 400 });
     }
 
-    // Deduplication logic
-    const { data: existingQuestions } = await supabase.from('questions').select('text');
-    const existingTexts = new Set((existingQuestions || []).map(q => q.text.trim().toLowerCase().replace(/\s+/g, ' ')));
+    // Programme-scoped deduplication so CEFR and IELTS questions do not collide
+    const { data: existingQuestions } = await supabase.from('questions').select('text, programme');
+    const existingKeys = new Set(
+      (existingQuestions || []).map(
+        (q) => `${q.programme || 'CEFR'}::${q.text.trim().toLowerCase().replace(/\s+/g, ' ')}`
+      )
+    );
 
     const uniqueQuestionsToInsert = validQuestions.filter((q: any) => {
-      const normalized = q.text.trim().toLowerCase().replace(/\s+/g, ' ');
-      if (existingTexts.has(normalized)) return false;
-      existingTexts.add(normalized); // Prevent duplicates within the payload itself
+      const key = `${q.programme || 'CEFR'}::${q.text.trim().toLowerCase().replace(/\s+/g, ' ')}`;
+      if (existingKeys.has(key)) return false;
+      existingKeys.add(key); // Prevent duplicates within the payload itself
       return true;
     });
 
@@ -100,6 +113,7 @@ export async function DELETE(req: NextRequest) {
   try {
     const url = new URL(req.url);
     const hours = parseInt(url.searchParams.get('hours') || '0', 10);
+    const programme = url.searchParams.get('programme');
 
     if (!hours || isNaN(hours) || hours <= 0) {
       return NextResponse.json({ error: 'Valid hours parameter is required' }, { status: 400 });
@@ -108,14 +122,23 @@ export async function DELETE(req: NextRequest) {
     const targetTime = new Date();
     targetTime.setHours(targetTime.getHours() - hours);
 
-    const { error } = await supabase
+    let deleteQuery = supabase
       .from('questions')
       .delete()
       .gte('created_at', targetTime.toISOString());
 
+    if (programme === 'CEFR' || programme === 'IELTS') {
+      deleteQuery = deleteQuery.eq('programme', programme);
+    }
+
+    const { error } = await deleteQuery;
+
     if (error) throw error;
 
-    return NextResponse.json({ success: true, message: `Deleted questions added in the last ${hours} hours` }, { status: 200 });
+    return NextResponse.json({
+      success: true,
+      message: `Deleted ${programme || ''} questions added in the last ${hours} hours`.replace(/\s+/g, ' ')
+    }, { status: 200 });
   } catch (error: any) {
     console.error('Error in bulk delete:', error);
     return NextResponse.json({ error: error.message || 'Internal server error' }, { status: 500 });

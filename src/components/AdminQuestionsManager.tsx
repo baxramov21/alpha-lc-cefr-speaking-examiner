@@ -1,11 +1,12 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Plus, Edit2, Trash2, X, Check, Loader2, UploadCloud, AlertTriangle, Clock, CheckSquare, Square, Search, Image as ImageIcon, FileJson, Bot, Copy, ChevronDown, ChevronUp } from 'lucide-react';
+import { Plus, Edit2, Trash2, X, Check, Loader2, UploadCloud, AlertTriangle, Clock, CheckSquare, Square, Search, Image as ImageIcon, FileJson, FileText, Bot, Copy, ChevronDown, ChevronUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { supabase } from '@/lib/supabase';
+import SpeakingPdfUploadModal from '@/components/SpeakingPdfUploadModal';
 
 type Question = {
   id: string;
@@ -43,6 +44,7 @@ export default function AdminQuestionsManager({ programme, availableSkills }: Ad
   const [isDeletingRecent, setIsDeletingRecent] = useState(false);
 
   const [isUploadingTest, setIsUploadingTest] = useState(false);
+  const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
   const [uploadSuccessStats, setUploadSuccessStats] = useState<{count: number, skipped: number, stats: Record<string, number>} | null>(null);
 
   // Global Timings
@@ -62,10 +64,27 @@ export default function AdminQuestionsManager({ programme, availableSkills }: Ad
   const [isUploadingReading, setIsUploadingReading] = useState(false);
   const [readingForm, setReadingForm] = useState({ partLabel: 'Part 1', pdfFile: null as File | null });
   
+  const getDefaultTimingForPart = (part: string) => {
+    if (programme === 'IELTS') {
+      if (part === 'part1') return { prep_seconds: 5, speak_seconds: 25 };
+      if (part === 'part2') return { prep_seconds: 60, speak_seconds: 120 };
+      if (part === 'part3') return { prep_seconds: 5, speak_seconds: 45 };
+    }
+    return { prep_seconds: 30, speak_seconds: 120 };
+  };
+
+  const getTimingKey = (part: string) => (programme === 'IELTS' ? `ielts_${part}` : part);
+
   // Create mode
   const [isCreating, setIsCreating] = useState(false);
   const [newQ, setNewQ] = useState<Partial<Question>>({
-    part: 'part1', question_type: 'standard', text: '', prep_seconds: 30, speak_seconds: 120, image_url: '',
+    part: 'part1',
+    question_type: 'standard',
+    text: '',
+    topic: '',
+    prep_seconds: programme === 'IELTS' ? 5 : 30,
+    speak_seconds: programme === 'IELTS' ? 25 : 120,
+    image_url: '',
     table_data: { forPoints: [], againstPoints: [] }
   });
 
@@ -95,7 +114,51 @@ export default function AdminQuestionsManager({ programme, availableSkills }: Ad
 
   const [showPrompt, setShowPrompt] = useState(false);
 
-  const speakingPrompt = `You are an expert ${programme} Exam Data Parser. Your task is to process the uploaded ${programme} Speaking Exam PDF and convert it into a strictly formatted JSON object.
+  const speakingPrompt = programme === 'IELTS'
+    ? `You are an expert IELTS Speaking Exam Data Parser. Convert the uploaded IELTS Speaking Exam PDF into a strictly formatted JSON object.
+
+### Extraction Rules for IELTS Speaking:
+1. Strip all examiner procedural scripts/greetings (e.g., "Good morning...", "Now I'm going to give you a topic...", "Can I have the booklet back...").
+2. Output plain text only (no HTML tags).
+3. Part 1 (Interview): Extract EVERY Part 1 question as its own object with its real sub-topic (e.g., "Hometown", "Work or Studies", "Music") in "topic".
+4. Part 2 (Cue Card): Combine the Cue Card prompt + "You should say:" + bullet points into ONE question string separated by "\\n", and assign a concise canonical "topic" (e.g., "Memorable Journey").
+5. Part 3 (Two-Way Discussion): Extract EVERY Part 3 follow-up question as a SEPARATE object (do NOT merge them and do NOT use DEBATE). Set each paired Part 3 question's "topic" to the EXACT SAME "topic" string as its corresponding Part 2 Cue Card!
+
+### Target JSON Schema:
+{
+  "title": "<Exam PDF Title>",
+  "exam_type": "IELTS_SPEAKING",
+  "questions": [
+    {
+      "part": "part1",
+      "question_type": "standard",
+      "topic": "Hometown",
+      "text": "What do you like most about your hometown?",
+      "prep_seconds": 5,
+      "speak_seconds": 25
+    },
+    {
+      "part": "part2",
+      "question_type": "standard",
+      "topic": "Memorable Journey",
+      "text": "Describe a memorable journey you have made.\\nYou should say:\\n- where you went\\n- how you travelled\\n- who you went with\\nand explain why this journey was memorable.",
+      "prep_seconds": 60,
+      "speak_seconds": 120
+    },
+    {
+      "part": "part3",
+      "question_type": "standard",
+      "topic": "Memorable Journey",
+      "text": "Why do some people prefer travelling alone rather than in a group?",
+      "prep_seconds": 5,
+      "speak_seconds": 45
+    }
+  ]
+}
+
+OUTPUT FORMAT INSTRUCTION:
+Please provide the final JSON output as a downloadable file (or Artifact) so I can click and download it with one click.`
+    : `You are an expert ${programme} Exam Data Parser. Your task is to process the uploaded ${programme} Speaking Exam PDF and convert it into a strictly formatted JSON object.
 
 ### Extraction Rules for ${programme} Speaking:
 1. Strict Exam Type: Set "exam_type": "${programme}_SPEAKING".
@@ -200,10 +263,10 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
       const res = await fetch('/api/admin/questions/timings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ part, prep_seconds: prep, speak_seconds: speak })
+        body: JSON.stringify({ part, prep_seconds: prep, speak_seconds: speak, programme })
       });
       if (res.ok) {
-        alert(`Successfully updated timings for ${part} and applied to all questions!`);
+        alert(`Successfully updated ${programme} timings for ${part}!`);
         fetchPartTimings();
         fetchQuestions(); // Refresh questions to show new timings
       } else {
@@ -219,16 +282,19 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
   const handleSaveAllTimings = async () => {
     setIsSavingTimings(true);
     try {
-      const parts = ['part1', 'part1_2_first', 'part1_2_rest', 'part2', 'part3', 'task1_1', 'task1_2', 'task2'];
+      const parts = programme === 'IELTS'
+        ? ['part1', 'part2', 'part3', 'task1_1', 'task2']
+        : ['part1', 'part1_2_first', 'part1_2_rest', 'part2', 'part3', 'task1_1', 'task1_2', 'task2'];
       await Promise.all(parts.map(part => {
-        const timing = partTimings[part] || { prep_seconds: 0, speak_seconds: 0 };
+        const key = getTimingKey(part);
+        const timing = partTimings[key] || getDefaultTimingForPart(part);
         return fetch('/api/admin/questions/timings', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ part, prep_seconds: timing.prep_seconds, speak_seconds: timing.speak_seconds })
+          body: JSON.stringify({ part, prep_seconds: timing.prep_seconds, speak_seconds: timing.speak_seconds, programme })
         });
       }));
-      alert('Successfully updated timings for ALL parts!');
+      alert(`Successfully updated ${programme} timings for ALL parts!`);
       fetchPartTimings();
       fetchQuestions();
     } catch (err) {
@@ -242,7 +308,7 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
     if (!deleteHours || deleteHours <= 0) return;
     setIsDeletingRecent(true);
     try {
-      const res = await fetch(`/api/admin/questions/bulk?hours=${deleteHours}`, {
+      const res = await fetch(`/api/admin/questions/bulk?hours=${deleteHours}&programme=${programme}`, {
         method: 'DELETE',
       });
       const data = await res.json();
@@ -360,7 +426,7 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
       let parsed = JSON.parse(text);
       
       // Unwrap if Claude wrapped the root object in an array
-      if (Array.isArray(parsed) && parsed.length === 1 && (parsed[0].parts || parsed[0].exams || parsed[0].tests)) {
+      if (Array.isArray(parsed) && parsed.length === 1 && (parsed[0].parts || parsed[0].exams || parsed[0].tests || parsed[0].questions)) {
         parsed = parsed[0];
       }
       // If Claude returned the parts array directly
@@ -389,65 +455,116 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
 
         if (partsArray.length > 0) {
           const flatQuestions: any[] = [];
+          let lastIeltsPart2Topic = '';
+
           partsArray.forEach((p: any) => {
             if (Array.isArray(p.questions) && p.questions.length > 0) {
-              if (p.part_number === 2 || p.part_number === 3) {
-                // For Part 2 and Part 3, we want ONE unified question block per test, not separate entries
-                // Instead of using passage_html and <p> tags, just join questions cleanly with newlines
-                const qTexts = p.questions.map((q: any) => q.question_text || q.text || '').filter(Boolean);
-                const combinedText = qTexts.join('\n');
-                
-                let tableData = p.questions[0]?.table_data || null;
-                
-                // For Part 3 debate, map the extracted for_points and against_points into table_data
-                if (p.part_number === 3 && p.questions[0]?.for_points && p.questions[0]?.against_points) {
-                   tableData = {
-                     forPoints: p.questions[0].for_points,
-                     againstPoints: p.questions[0].against_points
-                   };
+              const cleanPartTopic = (rawTitle?: string) => {
+                if (!rawTitle) return '';
+                const stripped = rawTitle.replace(/^Part\s*\d+\s*[:\-–—]\s*/i, '').trim();
+                if (/^(interview|cue card|discussion|personal questions|two-way discussion|individual long turn)$/i.test(stripped)) {
+                  return '';
                 }
+                return stripped;
+              };
 
-                flatQuestions.push({
-                  part: `part${p.part_number}`,
-                  text: combinedText,
-                  topic: p.title || '',
-                  image_url: p.questions[0]?.image_url || p.image_url || '',
-                  table_data: tableData,
-                  question_type: p.part_number === 3 ? 'debate' : (p.questions[0]?.question_type || p.questions[0]?.type || 'standard')
-                });
-              } else {
-                // Part 1 logic
-                
-                // First 3 questions are separate Part 1.1 questions
-                const part1Questions = p.questions.slice(0, 3);
-                part1Questions.forEach((q: any) => {
+              if (programme === 'IELTS') {
+                if (p.part_number === 2) {
+                  const qTexts = p.questions.map((q: any) => q.question_text || q.text || '').filter(Boolean);
+                  const combinedText = qTexts.join('\n');
+                  const cueTopic =
+                    p.questions[0]?.topic ||
+                    p.topic ||
+                    cleanPartTopic(p.title) ||
+                    combinedText.split('\n')[0].replace(/^Describe\s+(a|an|the)\s+/i, '').slice(0, 40).trim() ||
+                    'Cue Card';
+                  lastIeltsPart2Topic = cueTopic;
+
                   flatQuestions.push({
-                    part: 'part1',
-                    text: q.question_text || q.text || '',
-                    topic: p.title || '',
-                    image_url: q.image_url || p.image_url || '',
-                    table_data: q.table_data || null,
-                    question_type: q.question_type || q.type || 'standard'
+                    part: 'part2',
+                    text: combinedText,
+                    topic: cueTopic,
+                    question_type: 'standard',
+                    prep_seconds: 60,
+                    speak_seconds: 120,
                   });
-                });
-                
-                // Any remaining questions (index 3+) belong to Part 1.2 (Picture task)
-                const part1_2Questions = p.questions.slice(3);
-                if (part1_2Questions.length > 0) {
-                  const qTexts = part1_2Questions.map((q: any) => q.question_text || q.text || '').filter(Boolean);
-                  
-                  // Join them with newlines so setup/page.tsx can easily parse them as bullets
+                } else if (p.part_number === 3) {
+                  // IELTS Part 3 consists of SEPARATE follow-up questions linked to Part 2's topic
+                  p.questions.forEach((q: any) => {
+                    const qText = q.question_text || q.text || '';
+                    const p3Topic = q.topic || p.topic || cleanPartTopic(p.title) || lastIeltsPart2Topic || 'Discussion';
+                    flatQuestions.push({
+                      part: 'part3',
+                      text: qText,
+                      topic: p3Topic,
+                      question_type: 'standard',
+                      prep_seconds: q.prep_seconds ?? 5,
+                      speak_seconds: q.speak_seconds ?? 45,
+                    });
+                  });
+                } else {
+                  // IELTS Part 1: keep ALL interview questions in part1 (NEVER slice into part1_2!)
+                  p.questions.forEach((q: any) => {
+                    flatQuestions.push({
+                      part: 'part1',
+                      text: q.question_text || q.text || '',
+                      topic: q.topic || p.topic || cleanPartTopic(p.title) || 'Interview',
+                      question_type: 'standard',
+                      prep_seconds: q.prep_seconds ?? 5,
+                      speak_seconds: q.speak_seconds ?? 25,
+                    });
+                  });
+                }
+              } else {
+                // CEFR Structure
+                if (p.part_number === 2 || p.part_number === 3) {
+                  const qTexts = p.questions.map((q: any) => q.question_text || q.text || '').filter(Boolean);
                   const combinedText = qTexts.join('\n');
                   
+                  let tableData = p.questions[0]?.table_data || null;
+                  if (p.part_number === 3 && p.questions[0]?.for_points && p.questions[0]?.against_points) {
+                     tableData = {
+                       forPoints: p.questions[0].for_points,
+                       againstPoints: p.questions[0].against_points
+                     };
+                  }
+
                   flatQuestions.push({
-                    part: 'part1_2',
+                    part: `part${p.part_number}`,
                     text: combinedText,
                     topic: p.title || '',
-                    image_url: part1_2Questions[0]?.image_url || p.image_url || '',
-                    table_data: part1_2Questions[0]?.table_data || null,
-                    // Part 1.2 is an image task in CEFR
-                    question_type: 'image'
+                    image_url: p.questions[0]?.image_url || p.image_url || '',
+                    table_data: tableData,
+                    question_type: p.part_number === 3 ? 'debate' : (p.questions[0]?.question_type || p.questions[0]?.type || 'standard')
                   });
+                } else {
+                  // CEFR Part 1.1 (first 3) & Part 1.2 (index 3+ image comparison)
+                  const part1Questions = p.questions.slice(0, 3);
+                  part1Questions.forEach((q: any) => {
+                    flatQuestions.push({
+                      part: 'part1',
+                      text: q.question_text || q.text || '',
+                      topic: p.title || '',
+                      image_url: q.image_url || p.image_url || '',
+                      table_data: q.table_data || null,
+                      question_type: q.question_type || q.type || 'standard'
+                    });
+                  });
+                  
+                  const part1_2Questions = p.questions.slice(3);
+                  if (part1_2Questions.length > 0) {
+                    const qTexts = part1_2Questions.map((q: any) => q.question_text || q.text || '').filter(Boolean);
+                    const combinedText = qTexts.join('\n');
+                    
+                    flatQuestions.push({
+                      part: 'part1_2',
+                      text: combinedText,
+                      topic: p.title || '',
+                      image_url: part1_2Questions[0]?.image_url || p.image_url || '',
+                      table_data: part1_2Questions[0]?.table_data || null,
+                      question_type: 'image'
+                    });
+                  }
                 }
               }
             }
@@ -470,12 +587,17 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
         if (!mappedPart && q.part_number !== undefined) {
           mappedPart = `part${q.part_number}`;
         }
+        if (programme === 'IELTS' && mappedPart === 'part1_2') {
+          mappedPart = 'part1';
+        }
         
-        let combinedText = q.text || q.question_text || '';
+        const combinedText = q.text || q.question_text || '';
         
         let qType = q.question_type || q.type || 'standard';
-        if (qType === 'SPEAKING_PROMPT' || qType === 'MULTIPLE_CHOICE' || qType === 'FILL_IN') {
+        if (programme === 'IELTS') {
           qType = 'standard';
+        } else if (qType === 'SPEAKING_PROMPT' || qType === 'MULTIPLE_CHOICE' || qType === 'FILL_IN') {
+          qType = mappedPart === 'part3' ? 'debate' : 'standard';
         }
 
         return {
@@ -484,7 +606,7 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
           text: combinedText,
           question_type: qType
         };
-      }).filter((q: any) => q.part && q.text); // Filter out completely empty/invalid rows caused by bad LLM JSON
+      }).filter((q: any) => q.part && q.text);
       
       if (parsed.length === 0) {
         throw new Error("No valid questions could be parsed from the JSON. Please check if the JSON matches the expected schema.");
@@ -515,7 +637,11 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
 
   const filteredQuestions = questions.filter(q => {
     if (skillTab === 'speaking') {
-      if (activeTab === 'part1-std') return q.part === 'part1' && q.question_type === 'standard';
+      if (activeTab === 'part1-std') {
+        return programme === 'IELTS'
+          ? (q.part === 'part1' || q.part === 'part1_2')
+          : (q.part === 'part1' && q.question_type === 'standard');
+      }
       if (activeTab === 'part1-img') return q.part === 'part1_2';
       if (activeTab === 'part2') return q.part === 'part2';
       if (activeTab === 'part3') return q.part === 'part3';
@@ -607,10 +733,10 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
   };
 
   const handlePartChange = (part: string, isEdit: boolean) => {
-    const qType = part === 'part3' ? 'debate' : part === 'part1_2' ? 'image' : 'standard';
+    const qType = (part === 'part3' && programme === 'CEFR') ? 'debate' : part === 'part1_2' ? 'image' : 'standard';
     
     // Get defaults from partTimings if available
-    const defaults = partTimings[part] || { prep_seconds: 30, speak_seconds: 120 };
+    const defaults = partTimings[getTimingKey(part)] || getDefaultTimingForPart(part);
     
     if (isEdit) {
       setEditForm({ ...editForm, part, question_type: qType });
@@ -728,18 +854,20 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
   const handleCreate = async () => {
     if (!newQ.text) return;
     try {
-      const finalQuestionType = newQ.part === 'part1_2' ? 'image' : newQ.part === 'part3' ? 'debate' : newQ.question_type;
+      const finalQuestionType = newQ.part === 'part1_2' ? 'image' : (newQ.part === 'part3' && programme === 'CEFR') ? 'debate' : (newQ.question_type || 'standard');
+      const cleanedTopic = newQ.topic?.trim() || undefined;
       const res = await fetch('/api/admin/questions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...newQ, question_type: finalQuestionType, is_active: true, programme })
+        body: JSON.stringify({ ...newQ, topic: cleanedTopic, question_type: finalQuestionType, is_active: true, programme })
       });
       if (res.ok) {
         setIsCreating(false);
+        const p1Defaults = getDefaultTimingForPart('part1');
         if (skillTab === 'speaking') {
-          setNewQ({ part: 'part1', question_type: 'standard', text: '', prep_seconds: 30, speak_seconds: 120, image_url: '', table_data: { forPoints: [], againstPoints: [] } });
+          setNewQ({ part: 'part1', question_type: 'standard', text: '', topic: '', prep_seconds: p1Defaults.prep_seconds, speak_seconds: p1Defaults.speak_seconds, image_url: '', table_data: { forPoints: [], againstPoints: [] } });
         } else {
-          setNewQ({ part: 'task1_1', question_type: 'standard', text: '', prep_seconds: 10, speak_seconds: 50, image_url: '', table_data: { forPoints: [], againstPoints: [] } });
+          setNewQ({ part: 'task1_1', question_type: 'standard', text: '', topic: '', prep_seconds: 10, speak_seconds: 50, image_url: '', table_data: { forPoints: [], againstPoints: [] } });
         }
         fetchQuestions();
       } else if (res.status === 409) {
@@ -769,6 +897,7 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
           part: newQ.part,
           question_type: newQ.question_type,
           text: newQ.text,
+          topic: newQ.topic?.trim() || null,
           prep_seconds: newQ.prep_seconds,
           speak_seconds: newQ.speak_seconds,
           image_url: newQ.image_url,
@@ -778,10 +907,11 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
       if (res.ok) {
         setDuplicateWarning(null);
         setIsCreating(false);
+        const p1Defaults = getDefaultTimingForPart('part1');
         if (skillTab === 'speaking') {
-          setNewQ({ part: 'part1', question_type: 'standard', text: '', prep_seconds: 30, speak_seconds: 120, image_url: '', table_data: { forPoints: [], againstPoints: [] } });
+          setNewQ({ part: 'part1', question_type: 'standard', text: '', topic: '', prep_seconds: p1Defaults.prep_seconds, speak_seconds: p1Defaults.speak_seconds, image_url: '', table_data: { forPoints: [], againstPoints: [] } });
         } else {
-          setNewQ({ part: 'task1_1', question_type: 'standard', text: '', prep_seconds: 10, speak_seconds: 50, image_url: '', table_data: { forPoints: [], againstPoints: [] } });
+          setNewQ({ part: 'task1_1', question_type: 'standard', text: '', topic: '', prep_seconds: 10, speak_seconds: 50, image_url: '', table_data: { forPoints: [], againstPoints: [] } });
         }
         fetchQuestions();
       } else {
@@ -875,7 +1005,7 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
   const startEdit = (q: Question) => {
     setEditingId(q.id);
     setEditForm(q);
-    if (q.question_type === 'image' || q.part === 'part3') {
+    if (q.question_type === 'image' || q.question_type === 'debate' || (q.part === 'part3' && programme === 'CEFR')) {
       setIsModalEdit(true);
     } else {
       setIsModalEdit(false);
@@ -890,8 +1020,9 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
       [editingId]: {
         ...prev[editingId],
         part: editForm.part,
-        question_type: editForm.part === 'part1_2' ? 'image' : editForm.part === 'part3' ? 'debate' : editForm.question_type,
+        question_type: editForm.part === 'part1_2' ? 'image' : (editForm.part === 'part3' && programme === 'CEFR') ? 'debate' : (editForm.question_type || 'standard'),
         text: editForm.text,
+        topic: editForm.topic?.trim() || '',
         prep_seconds: editForm.prep_seconds,
         speak_seconds: editForm.speak_seconds,
         is_active: editForm.is_active,
@@ -942,7 +1073,7 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
 
   const renderFormFields = (data: Partial<Question>, isEdit: boolean, setter: Function) => (
     <>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="space-y-2">
           <Label>Part</Label>
           <select 
@@ -955,13 +1086,13 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
                 <option value="part1">Part 1 (Personal)</option>
                 {programme === 'CEFR' && <option value="part1_2">Part 1.2 (Image Comparison)</option>}
                 <option value="part2">Part 2 (Cue Card)</option>
-                <option value="part3">Part 3 (Debate)</option>
+                <option value="part3">{programme === 'IELTS' ? 'Part 3 (Discussion)' : 'Part 3 (Debate)'}</option>
               </>
             ) : (
               <>
-                <option value="task1_1">Task 1.1 (Informal Letter)</option>
+                <option value="task1_1">{programme === 'IELTS' ? 'Task 1 (Report / Chart)' : 'Task 1.1 (Informal Letter)'}</option>
                 {programme === 'CEFR' && <option value="task1_2">Task 1.2 (Formal Letter)</option>}
-                <option value="task2">Part 2 (Discussion)</option>
+                <option value="task2">{programme === 'IELTS' ? 'Task 2 (Essay)' : 'Part 2 (Discussion)'}</option>
               </>
             )}
           </select>
@@ -972,19 +1103,28 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
             className="w-full h-10 rounded-xl border border-slate-200 dark:border-slate-700 dark:border-slate-700 px-3 bg-white dark:bg-slate-900 dark:bg-slate-900"
             value={data.question_type}
             onChange={(e) => setter({ ...data, question_type: e.target.value })}
-            disabled={data.part === 'part3' || data.part === 'part1_2'}
+            disabled={(data.part === 'part3' && programme === 'CEFR') || data.part === 'part1_2'}
           >
-            {data.part === 'part3' ? (
+            {data.part === 'part3' && programme === 'CEFR' ? (
               <option value="debate">Debate</option>
             ) : data.part === 'part1_2' ? (
               <option value="image">Image Prompt</option>
             ) : (
               <>
                 <option value="standard">Standard Text</option>
-                <option value="image">Image Prompt</option>
+                {programme === 'CEFR' && <option value="image">Image Prompt</option>}
               </>
             )}
           </select>
+        </div>
+        <div className="space-y-2">
+          <Label>Topic {programme === 'IELTS' && <span className="text-xs text-teal-600 font-normal">(links P2 &amp; P3)</span>}</Label>
+          <Input
+            type="text"
+            value={data.topic || ''}
+            onChange={(e) => setter({ ...data, topic: e.target.value })}
+            placeholder={programme === 'IELTS' ? 'e.g. Hometown, Memorable Journey' : 'Optional topic'}
+          />
         </div>
       </div>
       
@@ -1227,15 +1367,37 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
           </div>
         </div>
       )}
+      <SpeakingPdfUploadModal
+        open={isPdfModalOpen}
+        programme={programme}
+        onClose={() => setIsPdfModalOpen(false)}
+        onSuccess={(stats) => {
+          setUploadSuccessStats(stats);
+          fetchQuestions();
+        }}
+      />
+
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-2xl font-black text-slate-800 dark:text-slate-200 dark:text-slate-200">Question Database</h1>
+          <h1 className="text-2xl font-black text-slate-800 dark:text-slate-200 dark:text-slate-200">{programme} Question Database</h1>
           <p className="text-muted-foreground text-sm mt-1">
-            Manage all speaking exam prompts.
+            Manage all {programme} speaking &amp; writing exam prompts.
           </p>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
+          {skillTab === 'speaking' && (
+            <Button
+              type="button"
+              onClick={() => setIsPdfModalOpen(true)}
+              className="bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm rounded-xl font-bold"
+            >
+              <FileText className="w-4 h-4 mr-2" />
+              Upload PDF
+            </Button>
+          )}
+
           <button
+            type="button"
             onClick={() => setShowPrompt(!showPrompt)}
             className="flex items-center gap-2 px-4 py-2 bg-indigo-50 dark:bg-indigo-950 dark:bg-indigo-950 text-indigo-700 hover:bg-indigo-100 rounded-lg font-semibold transition-colors border border-indigo-200 shadow-sm"
           >
@@ -1253,6 +1415,7 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
               disabled={isUploadingTest}
             />
             <Button 
+              type="button"
               variant="outline" 
               className="border-slate-300 dark:border-slate-600 dark:border-slate-600 text-slate-700 dark:text-slate-300 dark:text-slate-300 font-medium bg-white dark:bg-slate-900 dark:bg-slate-900 hover:bg-slate-50 w-full h-full"
               disabled={isUploadingTest}
@@ -1263,6 +1426,7 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
           </div>
 
           <Button 
+            type="button"
             onClick={handleCleanDuplicates} 
             variant="outline" 
             className="border-slate-300 dark:border-slate-600 dark:border-slate-600 text-red-600 font-medium bg-white dark:bg-slate-900 dark:bg-slate-900 hover:bg-red-50"
@@ -1273,6 +1437,7 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
           </Button>
 
           <Button 
+            type="button"
             onClick={() => setDeleteRecentModalOpen(true)} 
             variant="outline" 
             className="border-slate-300 dark:border-slate-600 dark:border-slate-600 text-red-600 font-medium bg-white dark:bg-slate-900 dark:bg-slate-900 hover:bg-red-50"
@@ -1281,7 +1446,7 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
             Delete Recent
           </Button>
 
-          <Button onClick={() => setIsCreating(true)} className="bg-teal-600 hover:bg-teal-700 text-white shadow-md rounded-xl font-bold">
+          <Button type="button" onClick={() => setIsCreating(true)} className="bg-teal-600 hover:bg-teal-700 text-white shadow-md rounded-xl font-bold">
             <Plus className="w-4 h-4 mr-2" />
             Add New Question
           </Button>
@@ -1295,7 +1460,7 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
           </div>
           <div className="relative z-10 p-6">
             <h2 className="text-xl font-bold mb-2 flex items-center gap-2 text-indigo-100">
-              AI Prompt Guide for Claude
+              AI Prompt Guide for Claude ({programme})
             </h2>
             <p className="text-indigo-200 text-sm mb-4 max-w-3xl">
               Paste this prompt into Claude to automatically generate the required JSON structure.
@@ -1305,6 +1470,7 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
                 {speakingPrompt}
               </pre>
               <button 
+                type="button"
                 onClick={handleCopyPrompt}
                 className="absolute top-4 right-4 bg-indigo-600 hover:bg-indigo-500 text-white p-2 rounded-lg shadow-md transition-all opacity-0 group-hover:opacity-100 flex items-center gap-2 text-sm font-semibold"
               >
@@ -1319,10 +1485,12 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
       <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-700 dark:border-slate-700 mb-6">
         {availableSkills.includes('speaking') && (
         <button
+          type="button"
           onClick={() => {
             setSkillTab('speaking');
             setActiveTab('part1-std');
-            setNewQ({ part: 'part1', question_type: 'standard', text: '', prep_seconds: 30, speak_seconds: 120, image_url: '', table_data: { forPoints: [], againstPoints: [] } });
+            const p1Defaults = getDefaultTimingForPart('part1');
+            setNewQ({ part: 'part1', question_type: 'standard', text: '', topic: '', prep_seconds: p1Defaults.prep_seconds, speak_seconds: p1Defaults.speak_seconds, image_url: '', table_data: { forPoints: [], againstPoints: [] } });
           }}
           className={`px-5 py-3 text-sm font-bold transition-all relative ${
             skillTab === 'speaking' 
@@ -1607,54 +1775,52 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
             ))
           )}
         </div>
-      ) : filteredQuestions.length === 0 ? (
-          <div className="p-12 text-center text-slate-500 dark:text-slate-400 dark:text-slate-400 bg-slate-50 dark:bg-slate-950 dark:bg-slate-950 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 dark:border-slate-700">
-            No questions found in this category.
-          </div>
-        ) : (
+      ) : (
         <>
           {(skillTab === 'speaking' || skillTab === 'writing') && !isCreating && (
             <div className="bg-white dark:bg-slate-900 dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 dark:border-slate-700 p-6 mb-6 shadow-sm">
               <h3 className="font-bold text-slate-800 dark:text-slate-200 dark:text-slate-200 text-lg mb-4 flex items-center gap-2">
                 <Clock className="w-5 h-5 text-teal-600" />
-                Global Part Timings
+                Global Part Timings ({programme})
               </h3>
               <p className="text-sm text-slate-500 dark:text-slate-400 dark:text-slate-400 mb-4">
-                Update the prep and speaking times for entire parts. This instantly applies to all existing and future questions.
+                Update the prep and speaking times for entire {programme} parts. Changes apply only to {programme} questions.
               </p>
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+              <div className={`grid grid-cols-1 sm:grid-cols-2 ${programme === 'IELTS' ? 'md:grid-cols-3' : 'md:grid-cols-5'} gap-4`}>
                 {(skillTab === 'speaking' 
-                  ? ['part1', 'part1_2_first', 'part1_2_rest', 'part2', 'part3']
-                  : ['task1_1', 'task1_2', 'task2']
+                  ? (programme === 'IELTS' ? ['part1', 'part2', 'part3'] : ['part1', 'part1_2_first', 'part1_2_rest', 'part2', 'part3'])
+                  : (programme === 'IELTS' ? ['task1_1', 'task2'] : ['task1_1', 'task1_2', 'task2'])
                 ).map(p => {
                   const label = skillTab === 'speaking' 
-                    ? (p === 'part1' ? 'Part 1' : p === 'part1_2_first' ? 'Part 1.2 (Q1)' : p === 'part1_2_rest' ? 'Part 1.2 (Q2 & Q3)' : p === 'part2' ? 'Part 2' : 'Part 3')
-                    : (p === 'task1_1' ? 'Task 1.1' : p === 'task1_2' ? 'Task 1.2' : 'Part 2');
-                  const timing = partTimings[p] || { prep_seconds: 0, speak_seconds: 0 };
+                    ? (p === 'part1' ? 'Part 1' : p === 'part1_2_first' ? 'Part 1.2 (Q1)' : p === 'part1_2_rest' ? 'Part 1.2 (Q2 & Q3)' : p === 'part2' ? 'Part 2 (Cue Card)' : 'Part 3')
+                    : (p === 'task1_1' ? (programme === 'IELTS' ? 'Task 1' : 'Task 1.1') : p === 'task1_2' ? 'Task 1.2' : (programme === 'IELTS' ? 'Task 2' : 'Part 2'));
+                  const tKey = getTimingKey(p);
+                  const timing = partTimings[tKey] || getDefaultTimingForPart(p);
                   return (
                     <div key={p} className="bg-slate-50 dark:bg-slate-950 dark:bg-slate-950 p-4 rounded-xl border border-slate-100 dark:border-slate-800 dark:border-slate-800 flex flex-col gap-3">
                       <span className="font-bold text-slate-700 dark:text-slate-300 dark:text-slate-300 text-sm">{label}</span>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
-                          <Label className="text-xs text-slate-500 dark:text-slate-400 dark:text-slate-400">Prep (s)</Label>
+                          <Label className="text-xs text-slate-500 dark:text-slate-400 dark:text-slate-400">{skillTab === 'speaking' ? 'Prep (s)' : 'Minutes'}</Label>
                           <Input 
                             type="number" 
                             className="h-8 text-sm mt-1" 
                             value={timing.prep_seconds} 
-                            onChange={(e) => setPartTimings({...partTimings, [p]: {...timing, prep_seconds: Number(e.target.value)}})}
+                            onChange={(e) => setPartTimings({...partTimings, [tKey]: {...timing, prep_seconds: Number(e.target.value)}})}
                           />
                         </div>
                         <div>
-                          <Label className="text-xs text-slate-500 dark:text-slate-400 dark:text-slate-400">Speak (s)</Label>
+                          <Label className="text-xs text-slate-500 dark:text-slate-400 dark:text-slate-400">{skillTab === 'speaking' ? 'Speak (s)' : 'Min Words'}</Label>
                           <Input 
                             type="number" 
                             className="h-8 text-sm mt-1" 
                             value={timing.speak_seconds}
-                            onChange={(e) => setPartTimings({...partTimings, [p]: {...timing, speak_seconds: Number(e.target.value)}})}
+                            onChange={(e) => setPartTimings({...partTimings, [tKey]: {...timing, speak_seconds: Number(e.target.value)}})}
                           />
                         </div>
                       </div>
                       <Button 
+                        type="button"
                         size="sm" 
                         variant="outline" 
                         className="w-full text-xs h-8 border-teal-200 text-teal-700 hover:bg-teal-50"
@@ -1669,6 +1835,7 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
               </div>
               <div className="mt-4 flex justify-end">
                 <Button 
+                  type="button"
                   onClick={handleSaveAllTimings}
                   disabled={isSavingTimings}
                   className="bg-teal-600 hover:bg-teal-700 text-white shadow-md rounded-xl font-bold px-6"
@@ -1680,13 +1847,22 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
           )}
 
           <div className="flex border-b border-slate-200 dark:border-slate-700 dark:border-slate-700 mb-6 gap-6 overflow-x-auto">
-            {skillTab === 'speaking' ? [
-              { id: 'part1-std', label: 'Part 1' },
-              { id: 'part1-img', label: 'Part 1.2' },
-              { id: 'part2', label: 'Part 2' },
-              { id: 'part3', label: 'Part 3' }
-            ].map(tab => (
+            {skillTab === 'speaking' ? (
+              programme === 'IELTS'
+                ? [
+                    { id: 'part1-std', label: 'Part 1 (Interview)' },
+                    { id: 'part2', label: 'Part 2 (Cue Cards)' },
+                    { id: 'part3', label: 'Part 3 (Discussion)' }
+                  ]
+                : [
+                    { id: 'part1-std', label: 'Part 1' },
+                    { id: 'part1-img', label: 'Part 1.2' },
+                    { id: 'part2', label: 'Part 2' },
+                    { id: 'part3', label: 'Part 3' }
+                  ]
+            ).map(tab => (
               <button
+                type="button"
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={`pb-3 font-semibold transition-colors border-b-2 whitespace-nowrap ${
@@ -1697,12 +1873,20 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
               >
                 {tab.label}
               </button>
-            )) : [
-              { id: 'task1_1', label: 'Task 1.1' },
-              { id: 'task1_2', label: 'Task 1.2' },
-              { id: 'task2', label: 'Part 2' }
-            ].map(tab => (
+            )) : (
+              programme === 'IELTS'
+                ? [
+                    { id: 'task1_1', label: 'Task 1' },
+                    { id: 'task2', label: 'Task 2' }
+                  ]
+                : [
+                    { id: 'task1_1', label: 'Task 1.1' },
+                    { id: 'task1_2', label: 'Task 1.2' },
+                    { id: 'task2', label: 'Part 2' }
+                  ]
+            ).map(tab => (
               <button
+                type="button"
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={`pb-3 font-semibold transition-colors border-b-2 whitespace-nowrap ${
@@ -1765,16 +1949,18 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
                 <div className="flex gap-2">
                   {selectedQuestionIds.size > 0 && (
                     <>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={autoFillImages}
-                        disabled={isAutoFilling}
-                        className="border-sky-200 text-sky-700 hover:bg-sky-50 rounded-xl transition-all"
-                      >
-                        {isAutoFilling ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <ImageIcon className="w-4 h-4 mr-2" />}
-                        Auto-Fill Selected
-                      </Button>
+                      {programme === 'CEFR' && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={autoFillImages}
+                          disabled={isAutoFilling}
+                          className="border-sky-200 text-sky-700 hover:bg-sky-50 rounded-xl transition-all"
+                        >
+                          {isAutoFilling ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <ImageIcon className="w-4 h-4 mr-2" />}
+                          Auto-Fill Selected
+                        </Button>
+                      )}
                       <Button 
                         variant="destructive" 
                         size="sm" 
@@ -1829,13 +2015,18 @@ Please provide the final JSON output as a downloadable file (or Artifact) so I c
                       </div>
                     </div>
                     <div className="flex-1">
-                      <div className="flex items-center gap-2 mb-2">
+                      <div className="flex flex-wrap items-center gap-2 mb-2">
                         <span className="text-xs font-bold px-2 py-1 bg-slate-100 dark:bg-slate-800 dark:bg-slate-800 text-slate-700 dark:text-slate-300 dark:text-slate-300 rounded-md uppercase">
                           {q.part}
                         </span>
                         <span className="text-xs font-medium px-2 py-1 bg-blue-50 text-blue-700 rounded-md">
                           {q.question_type}
                         </span>
+                        {q.topic && (
+                          <span className="text-xs font-semibold px-2 py-1 bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 border border-teal-200/60 dark:border-teal-800 rounded-md">
+                            Topic: {q.topic}
+                          </span>
+                        )}
                         {!q.is_active && (
                           <span className="text-xs font-bold px-2 py-1 bg-red-50 dark:bg-red-950 dark:bg-red-950 text-red-700 rounded-md">
                             INACTIVE

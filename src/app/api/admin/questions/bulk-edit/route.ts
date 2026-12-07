@@ -3,10 +3,10 @@ import { supabaseAdmin as supabase } from '@/lib/supabase';
 import { z } from 'zod';
 
 const patchQuestionSchema = z.object({
-  part: z.enum(['part1', 'part1_2', 'part2', 'part3', 'task1', 'task1_2', 'task2']).optional(),
+  part: z.enum(['part1', 'part1_2', 'part2', 'part3', 'task1', 'task1_1', 'task1_2', 'task2']).optional(),
   question_type: z.enum(['standard', 'image', 'debate']).optional(),
   text: z.string().min(1).max(2000).optional(),
-  topic: z.string().min(1).max(200).optional(),
+  topic: z.string().max(200).optional().nullable(),
   is_active: z.boolean().optional(),
   prep_seconds: z.number().int().min(0).max(300).optional(),
   speak_seconds: z.number().int().min(0).max(600).optional(),

@@ -13,6 +13,7 @@ import { EXAM_QUESTIONS } from '@/lib/questions';
 export default function ExamResultsPage() {
   const router = useRouter();
   const [studentName, setStudentName] = useState('');
+  const [programme, setProgramme] = useState<'CEFR' | 'IELTS'>('CEFR');
   const [evaluation, setEvaluation] = useState<UzbmbEvaluation | null>(null);
 
   useEffect(() => {
@@ -20,6 +21,7 @@ export default function ExamResultsPage() {
     if (!sessionStr) { router.replace('/'); return; }
     const session = JSON.parse(sessionStr);
     setStudentName(session.fullName ?? 'Student');
+    setProgramme(session.programme === 'IELTS' ? 'IELTS' : 'CEFR');
 
     const resultsStr = sessionStorage.getItem('examResults');
     if (resultsStr) {
@@ -35,6 +37,16 @@ export default function ExamResultsPage() {
     );
   }
 
+  const isIelts =
+    evaluation.programme === 'IELTS' ||
+    evaluation.overall_band !== undefined ||
+    programme === 'IELTS';
+  const scoreScaleLabel = isIelts ? '/ 9.0' : '/ 75';
+  const formatScore = (val: number | undefined) => {
+    if (val === undefined || val === null) return isIelts ? '0.0' : '0';
+    return isIelts ? Number(val).toFixed(1) : String(val);
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 dark:bg-slate-950 py-12">
       <div className="max-w-4xl mx-auto px-4 space-y-8">
@@ -45,7 +57,9 @@ export default function ExamResultsPage() {
             <CheckCircle2 className="w-8 h-8" />
           </div>
           <h1 className="text-3xl font-bold text-slate-800 dark:text-slate-200 dark:text-slate-200">Exam Completed, {studentName}</h1>
-          <p className="text-slate-500 dark:text-slate-400 dark:text-slate-400 mb-8">Your AI examiner has finished evaluating your speaking test.</p>
+          <p className="text-slate-500 dark:text-slate-400 dark:text-slate-400 mb-8">
+            Your AI examiner has finished evaluating your {isIelts ? 'IELTS ' : ''}speaking test.
+          </p>
           <div className="flex justify-center mt-6">
             <FullExamNextAction />
           </div>
@@ -53,17 +67,21 @@ export default function ExamResultsPage() {
 
         {/* Hero Score Card */}
         <div className="bg-white dark:bg-slate-900 dark:bg-slate-900 rounded-3xl p-8 shadow-xl shadow-slate-100/80 border border-slate-100 dark:border-slate-800 dark:border-slate-800 text-center">
-          <h2 className="text-sm font-semibold text-slate-400 dark:text-slate-500 dark:text-slate-500 uppercase tracking-widest mb-6">Official UZBMB Score</h2>
+          <h2 className="text-sm font-semibold text-slate-400 dark:text-slate-500 dark:text-slate-500 uppercase tracking-widest mb-6">
+            {isIelts ? 'Official IELTS Band Score' : 'Official UZBMB Score'}
+          </h2>
           <div className="flex flex-col md:flex-row items-center justify-center gap-12">
             
             <div className="flex flex-col items-center">
               <div className="relative flex items-center justify-center w-40 h-40 rounded-full border-8 border-teal-100 bg-teal-50 shadow-inner">
                 <div className="text-5xl font-black text-teal-600">
-                  {evaluation.total_score}
+                  {formatScore(evaluation.total_score)}
                 </div>
-                <div className="absolute bottom-6 text-sm font-bold text-teal-600/70">/ 75</div>
+                <div className="absolute bottom-6 text-sm font-bold text-teal-600/70">{scoreScaleLabel}</div>
               </div>
-              <p className="mt-4 font-medium text-slate-600 dark:text-slate-300 dark:text-slate-300">Total Score</p>
+              <p className="mt-4 font-medium text-slate-600 dark:text-slate-300 dark:text-slate-300">
+                {isIelts ? 'Overall Band' : 'Total Score'}
+              </p>
             </div>
 
             <div className="h-24 w-px bg-slate-100 dark:bg-slate-800 dark:bg-slate-800 hidden md:block" />
@@ -74,7 +92,9 @@ export default function ExamResultsPage() {
                   {evaluation.cefr_level}
                 </div>
               </div>
-              <p className="mt-4 font-medium text-slate-600 dark:text-slate-300 dark:text-slate-300">CEFR Level</p>
+              <p className="mt-4 font-medium text-slate-600 dark:text-slate-300 dark:text-slate-300">
+                {isIelts ? 'CEFR Equivalent' : 'CEFR Level'}
+              </p>
             </div>
 
           </div>
@@ -84,19 +104,19 @@ export default function ExamResultsPage() {
         <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
           <div className="bg-white dark:bg-slate-900 dark:bg-slate-900 rounded-2xl p-6 shadow-sm border border-slate-100 dark:border-slate-800 dark:border-slate-800 text-center">
             <h3 className="text-slate-400 dark:text-slate-500 dark:text-slate-500 text-xs font-bold mb-2 uppercase tracking-wide">Fluency</h3>
-            <div className="text-3xl font-bold text-slate-800 dark:text-slate-200 dark:text-slate-200">{evaluation.fluency_score || 0} <span className="text-base text-slate-400 dark:text-slate-500 dark:text-slate-500 font-medium">/ 75</span></div>
+            <div className="text-3xl font-bold text-slate-800 dark:text-slate-200 dark:text-slate-200">{formatScore(evaluation.fluency_score)} <span className="text-base text-slate-400 dark:text-slate-500 dark:text-slate-500 font-medium">{scoreScaleLabel}</span></div>
           </div>
           <div className="bg-white dark:bg-slate-900 dark:bg-slate-900 rounded-2xl p-6 shadow-sm border border-slate-100 dark:border-slate-800 dark:border-slate-800 text-center">
-            <h3 className="text-slate-400 dark:text-slate-500 dark:text-slate-500 text-xs font-bold mb-2 uppercase tracking-wide">Interaction</h3>
-            <div className="text-3xl font-bold text-slate-800 dark:text-slate-200 dark:text-slate-200">{evaluation.lexical_score || 0} <span className="text-base text-slate-400 dark:text-slate-500 dark:text-slate-500 font-medium">/ 75</span></div>
+            <h3 className="text-slate-400 dark:text-slate-500 dark:text-slate-500 text-xs font-bold mb-2 uppercase tracking-wide">{isIelts ? 'Lexical Resource' : 'Interaction'}</h3>
+            <div className="text-3xl font-bold text-slate-800 dark:text-slate-200 dark:text-slate-200">{formatScore(evaluation.lexical_score)} <span className="text-base text-slate-400 dark:text-slate-500 dark:text-slate-500 font-medium">{scoreScaleLabel}</span></div>
           </div>
           <div className="bg-white dark:bg-slate-900 dark:bg-slate-900 rounded-2xl p-6 shadow-sm border border-slate-100 dark:border-slate-800 dark:border-slate-800 text-center">
             <h3 className="text-slate-400 dark:text-slate-500 dark:text-slate-500 text-xs font-bold mb-2 uppercase tracking-wide">Grammar</h3>
-            <div className="text-3xl font-bold text-slate-800 dark:text-slate-200 dark:text-slate-200">{evaluation.grammar_score || 0} <span className="text-base text-slate-400 dark:text-slate-500 dark:text-slate-500 font-medium">/ 75</span></div>
+            <div className="text-3xl font-bold text-slate-800 dark:text-slate-200 dark:text-slate-200">{formatScore(evaluation.grammar_score)} <span className="text-base text-slate-400 dark:text-slate-500 dark:text-slate-500 font-medium">{scoreScaleLabel}</span></div>
           </div>
           <div className="bg-white dark:bg-slate-900 dark:bg-slate-900 rounded-2xl p-6 shadow-sm border border-slate-100 dark:border-slate-800 dark:border-slate-800 text-center">
             <h3 className="text-slate-400 dark:text-slate-500 dark:text-slate-500 text-xs font-bold mb-2 uppercase tracking-wide">Pronunciation</h3>
-            <div className="text-3xl font-bold text-slate-800 dark:text-slate-200 dark:text-slate-200">{evaluation.pronunciation_score || 0} <span className="text-base text-slate-400 dark:text-slate-500 dark:text-slate-500 font-medium">/ 75</span></div>
+            <div className="text-3xl font-bold text-slate-800 dark:text-slate-200 dark:text-slate-200">{formatScore(evaluation.pronunciation_score)} <span className="text-base text-slate-400 dark:text-slate-500 dark:text-slate-500 font-medium">{scoreScaleLabel}</span></div>
           </div>
         </div>
         {/* Feedback Grid */}
@@ -108,10 +128,13 @@ export default function ExamResultsPage() {
               </h3>
               <div className="space-y-4">
                 {[
-                  { label: 'Grammar Accuracy', fb: evaluation.feedback.grammar },
-                  { label: 'Interaction & Communication', fb: evaluation.feedback.interaction },
-                  { label: 'Fluency & Coherence', fb: evaluation.feedback.fluency },
-                  { label: 'Pronunciation', fb: evaluation.feedback.pronunciation },
+                  { label: isIelts ? 'Grammatical Range & Accuracy' : 'Grammar Accuracy', fb: evaluation.feedback?.grammar },
+                  {
+                    label: isIelts ? 'Lexical Resource' : 'Interaction & Communication',
+                    fb: evaluation.feedback?.lexical || evaluation.feedback?.interaction,
+                  },
+                  { label: 'Fluency & Coherence', fb: evaluation.feedback?.fluency },
+                  { label: 'Pronunciation', fb: evaluation.feedback?.pronunciation },
                 ].map((crit) => (
                   <div key={crit.label} className="border-b border-slate-50 pb-4 last:border-0 last:pb-0">
                     <div className="flex justify-between items-center mb-2">
@@ -128,7 +151,7 @@ export default function ExamResultsPage() {
             <div className="bg-white dark:bg-slate-900 dark:bg-slate-900 rounded-2xl p-6 shadow-sm border border-slate-100 dark:border-slate-800 dark:border-slate-800 h-full">
               <h3 className="font-bold text-slate-800 dark:text-slate-200 dark:text-slate-200 mb-4">Strengths</h3>
               <ul className="space-y-3 mb-8">
-                {evaluation.strengths.map((s, i) => (
+                {(evaluation.strengths || []).map((s, i) => (
                   <li key={i} className="flex gap-3 text-slate-600 dark:text-slate-300 dark:text-slate-300 text-sm">
                     <CheckCircle2 className="w-5 h-5 text-teal-500 shrink-0" />
                     <span>{s}</span>
@@ -138,7 +161,7 @@ export default function ExamResultsPage() {
 
               <h3 className="font-bold text-slate-800 dark:text-slate-200 dark:text-slate-200 mb-4">Areas for Improvement</h3>
               <ul className="space-y-3">
-                {evaluation.areas_for_improvement.map((s, i) => (
+                {(evaluation.areas_for_improvement || []).map((s, i) => (
                   <li key={i} className="flex gap-3 text-slate-600 dark:text-slate-300 dark:text-slate-300 text-sm">
                     <div className="w-5 h-5 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center shrink-0 mt-0.5">!</div>
                     <span>{s}</span>
@@ -153,14 +176,21 @@ export default function ExamResultsPage() {
         {evaluation.question_responses && evaluation.question_responses.length > 0 ? (
           <div className="space-y-6">
             <h3 className="font-bold text-slate-800 dark:text-slate-200 dark:text-slate-200 text-xl">Detailed Question Analysis</h3>
-            {evaluation.question_responses.map((qr) => (
-              <div key={qr.question_id} className="bg-white dark:bg-slate-900 dark:bg-slate-900 rounded-2xl p-6 shadow-sm border border-slate-100 dark:border-slate-800 dark:border-slate-800 flex flex-col gap-4">
+            {evaluation.question_responses.map((qr, idx) => (
+              <div key={`${qr.question_id}-${idx}`} className="bg-white dark:bg-slate-900 dark:bg-slate-900 rounded-2xl p-6 shadow-sm border border-slate-100 dark:border-slate-800 dark:border-slate-800 flex flex-col gap-4">
                 <div className="flex justify-between items-start">
                   <div className="space-y-1">
-                    <Badge variant="outline" className="text-slate-500 dark:text-slate-400 dark:text-slate-400 border-slate-200 dark:border-slate-700 dark:border-slate-700 uppercase mb-1">
-                      Question {qr.question_id.replace('q', '')}
-                    </Badge>
-                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-300 dark:text-slate-300">{qr.question_text}</p>
+                    <div className="flex items-center gap-2 mb-1">
+                      <Badge variant="outline" className="text-slate-500 dark:text-slate-400 dark:text-slate-400 border-slate-200 dark:border-slate-700 dark:border-slate-700 uppercase">
+                        Question {idx + 1}
+                      </Badge>
+                      {qr.part && (
+                        <Badge variant="outline" className="text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-800 uppercase">
+                          Part {String(qr.part).replace(/^part/i, '')}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-300 dark:text-slate-300 whitespace-pre-line">{qr.question_text}</p>
                   </div>
                 </div>
 

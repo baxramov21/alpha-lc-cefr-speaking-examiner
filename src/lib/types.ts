@@ -58,6 +58,7 @@ export interface QuestionRecording {
 export type CefrBand = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
 
 export interface QuestionResponseEval {
+  part?: string;
   question_id: string;
   question_text: string;
   transcript: string;
@@ -68,14 +69,18 @@ export interface QuestionResponseEval {
 
 export interface UzbmbEvaluation {
   total_score: number;
+  overall_band?: number;
   cefr_level: CefrBand;
+  cefr_equivalent?: CefrBand | string;
+  programme?: 'CEFR' | 'IELTS';
   fluency_score: number;
   lexical_score: number;
   grammar_score: number;
   pronunciation_score: number;
   feedback: {
     grammar: string;
-    interaction: string;
+    interaction?: string;
+    lexical?: string;
     fluency: string;
     pronunciation: string;
   };

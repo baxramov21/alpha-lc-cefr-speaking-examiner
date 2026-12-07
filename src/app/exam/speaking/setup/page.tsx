@@ -18,6 +18,7 @@ export default function ExamSetupPage() {
   const [step, setStep] = useState<SetupStep>('overview');
   const [micPassed, setMicPassed] = useState(false);
   const [studentName, setStudentName] = useState('');
+  const [programme, setProgramme] = useState<'CEFR' | 'IELTS'>('CEFR');
   const [questions, setQuestions] = useState<ExamQuestion[] | null>(null);
   const [isLoadingQuestions, setIsLoadingQuestions] = useState(true);
   const [examMode, setExamMode] = useState<ExamMode>('full');
@@ -30,6 +31,8 @@ export default function ExamSetupPage() {
       return;
     }
     const parsed = JSON.parse(session);
+    const activeProg: 'CEFR' | 'IELTS' = parsed.programme === 'IELTS' ? 'IELTS' : 'CEFR';
+    setProgramme(activeProg);
     setStudentName(parsed.fullName?.split(' ')[0] ?? 'Student');
     
     if (sessionStorage.getItem('fullExamState')) {
@@ -39,12 +42,11 @@ export default function ExamSetupPage() {
     // Fetch random questions
     const fetchQuestions = async () => {
       try {
-        const programme = parsed.programme || 'CEFR';
         const { data, error } = await supabase
           .from('questions')
           .select('*')
           .eq('is_active', true)
-          .eq('programme', programme);
+          .eq('programme', activeProg);
 
         if (error) throw error;
 
@@ -64,15 +66,19 @@ export default function ExamSetupPage() {
 
         let finalRawQuestions: any[] = [];
 
-        if (programme === 'IELTS') {
+        if (activeProg === 'IELTS') {
           // Part 1: 8 questions (across 2 topics)
-          const part1Pool = data.filter(q => q.part === 'part1');
-          const part1Topics = Array.from(new Set(part1Pool.map(q => q.topic).filter(Boolean)));
+          const part1Pool = (data || []).filter(q => q.part === 'part1' || q.part === 'part1_2');
+          const part1Topics = Array.from(
+            new Set(part1Pool.map(q => (q.topic || '').trim().toLowerCase()).filter(Boolean))
+          );
           const selectedTopics = shuffle(part1Topics).slice(0, 2);
           
           let p1Questions: any[] = [];
-          for (const topic of selectedTopics) {
-            const topicQs = shuffle(part1Pool.filter(q => q.topic === topic)).slice(0, 4);
+          for (const topicKey of selectedTopics) {
+            const topicQs = shuffle(
+              part1Pool.filter(q => (q.topic || '').trim().toLowerCase() === topicKey)
+            ).slice(0, 4);
             p1Questions.push(...topicQs);
           }
           // Fallback if not enough topics/questions
@@ -82,15 +88,17 @@ export default function ExamSetupPage() {
           }
 
           // Part 2: 1 Cue Card question
-          const part2Pool = data.filter(q => q.part === 'part2');
+          const part2Pool = (data || []).filter(q => q.part === 'part2');
           const p2Selected = shuffle(part2Pool)[0];
-          const p2Topic = p2Selected ? p2Selected.topic : null;
+          const p2TopicKey = p2Selected?.topic ? p2Selected.topic.trim().toLowerCase() : null;
 
-          // Part 3: 5 follow-up questions related to Part 2
-          const part3Pool = data.filter(q => q.part === 'part3');
+          // Part 3: 5 follow-up questions related to Part 2 (case-insensitive topic match)
+          const part3Pool = (data || []).filter(q => q.part === 'part3');
           let p3Questions: any[] = [];
-          if (p2Topic) {
-            p3Questions = shuffle(part3Pool.filter(q => q.topic === p2Topic)).slice(0, 5);
+          if (p2TopicKey) {
+            p3Questions = shuffle(
+              part3Pool.filter(q => (q.topic || '').trim().toLowerCase() === p2TopicKey)
+            ).slice(0, 5);
           }
           // Fallback if not enough matching topic questions
           if (p3Questions.length < 5) {
@@ -98,14 +106,35 @@ export default function ExamSetupPage() {
              p3Questions.push(...remaining);
           }
 
-          finalRawQuestions = [...p1Questions, ...(p2Selected ? [p2Selected] : []), ...p3Questions];
+          const ieltsP1Timing = timingsMap['ielts_part1'] || { prep_seconds: 5, speak_seconds: 25 };
+          const ieltsP2Timing = timingsMap['ielts_part2'] || { prep_seconds: 60, speak_seconds: 120 };
+          const ieltsP3Timing = timingsMap['ielts_part3'] || { prep_seconds: 5, speak_seconds: 45 };
+
+          finalRawQuestions = [
+            ...p1Questions.map(q => ({
+              ...q,
+              part: 'part1',
+              prep_seconds: q.prep_seconds ?? ieltsP1Timing.prep_seconds,
+              speak_seconds: q.speak_seconds ?? ieltsP1Timing.speak_seconds,
+            })),
+            ...(p2Selected ? [{
+              ...p2Selected,
+              prep_seconds: p2Selected.prep_seconds ?? ieltsP2Timing.prep_seconds,
+              speak_seconds: p2Selected.speak_seconds ?? ieltsP2Timing.speak_seconds,
+            }] : []),
+            ...p3Questions.map(q => ({
+              ...q,
+              prep_seconds: q.prep_seconds ?? ieltsP3Timing.prep_seconds,
+              speak_seconds: q.speak_seconds ?? ieltsP3Timing.speak_seconds,
+            })),
+          ];
         } else {
           // CEFR
           // Part 1: 3 standard
-          const p1Standard = shuffle(data.filter(q => q.part === 'part1' && q.question_type === 'standard')).slice(0, 3);
+          const p1Standard = shuffle((data || []).filter(q => q.part === 'part1' && q.question_type === 'standard')).slice(0, 3);
           
           // Part 1.2: 3 image questions (derived from 1 single image pair)
-          const p1ImageSource = shuffle(data.filter(q => q.part === 'part1_2'))[0];
+          const p1ImageSource = shuffle((data || []).filter(q => q.part === 'part1_2'))[0];
           const p1ImageQuestions = p1ImageSource ? (() => {
             const tFirst = timingsMap['part1_2_first'] || { prep_seconds: p1ImageSource.prep_seconds, speak_seconds: p1ImageSource.speak_seconds };
             const tRest = timingsMap['part1_2_rest'] || { prep_seconds: 5, speak_seconds: 30 };
@@ -143,10 +172,10 @@ export default function ExamSetupPage() {
           })() : [];
           
           // Part 2: 1 question
-          const p2Image = shuffle(data.filter(q => q.part === 'part2')).slice(0, 1);
+          const p2Image = shuffle((data || []).filter(q => q.part === 'part2')).slice(0, 1);
           
           // Part 3: 1 debate question
-          const p3Debate = shuffle(data.filter(q => q.part === 'part3')).slice(0, 1);
+          const p3Debate = shuffle((data || []).filter(q => q.part === 'part3')).slice(0, 1);
 
           finalRawQuestions = [...p1Standard, ...p1ImageQuestions, ...p2Image, ...p3Debate];
         }
@@ -160,15 +189,14 @@ export default function ExamSetupPage() {
           prepSeconds: q.prep_seconds,
           speakSeconds: q.speak_seconds,
           topic: q.topic,
-          imageUrl: q.image_url,
-          tableData: q.table_data
+          imageUrl: activeProg === 'IELTS' ? undefined : q.image_url,
+          tableData: activeProg === 'IELTS' ? undefined : q.table_data
         }));
 
-        setQuestions(selectedQuestions);
+        setQuestions(selectedQuestions.length === 0 && activeProg === 'CEFR' ? EXAM_QUESTIONS : selectedQuestions);
       } catch (err) {
         console.error('Failed to load questions:', err);
-        // Fallback to static if failed
-        setQuestions(EXAM_QUESTIONS);
+        setQuestions(activeProg === 'CEFR' ? EXAM_QUESTIONS : []);
       } finally {
         setIsLoadingQuestions(false);
       }
@@ -182,32 +210,46 @@ export default function ExamSetupPage() {
     if (passed) setStep('ready');
   };
 
-  const startExam = async () => {
-    if (questions) {
-      const filteredQuestions = questions.filter(q => examMode === 'full' || q.part === examMode);
-      sessionStorage.setItem('randomQuestions', JSON.stringify(filteredQuestions));
-      sessionStorage.setItem('examMode', examMode);
-      
-      const sessionStr = sessionStorage.getItem('examSession');
-      if (sessionStr) {
-        const { sessionToken } = JSON.parse(sessionStr);
-        await clearExamState(sessionToken, 'speaking');
-      }
-
-      router.push('/exam/speaking/session');
-    }
+  const getFilteredModeQuestions = () => {
+    if (!questions) return [];
+    if (examMode === 'full') return questions;
+    if (examMode === 'part1') return questions.filter(q => q.part === 'part1' || q.part === 'part1_2');
+    return questions.filter(q => q.part === examMode);
   };
+
+  const startExam = async () => {
+    const filteredQuestions = getFilteredModeQuestions();
+    if (filteredQuestions.length === 0) {
+      alert(`No ${programme} questions are available for the selected mode.`);
+      return;
+    }
+    sessionStorage.setItem('randomQuestions', JSON.stringify(filteredQuestions));
+    sessionStorage.setItem('examMode', examMode);
+    
+    const sessionStr = sessionStorage.getItem('examSession');
+    if (sessionStr) {
+      const { sessionToken } = JSON.parse(sessionStr);
+      await clearExamState(sessionToken, 'speaking');
+    }
+
+    router.push('/exam/speaking/session');
+  };
+
+  const dashboardPath = programme === 'IELTS' ? '/dashboard/ielts' : '/dashboard';
+  const activeModeQuestions = getFilteredModeQuestions();
+  const estimatedMinutes = Math.max(
+    2,
+    Math.round(activeModeQuestions.reduce((sum, q) => sum + (q.prepSeconds || 0) + (q.speakSeconds || 0), 0) / 60)
+  );
 
   if (isLoadingQuestions) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 dark:bg-slate-950 flex flex-col items-center justify-center p-6 fade-in">
         <div className="flex flex-col items-center justify-center space-y-8 max-w-sm w-full">
           <div className="relative flex items-center justify-center w-28 h-28">
-            {/* Outer rings */}
             <div className="absolute inset-0 border-4 border-slate-100 dark:border-slate-800 dark:border-slate-800 rounded-full shadow-inner"></div>
             <div className="absolute inset-0 border-4 border-teal-500 rounded-full border-t-transparent animate-spin shadow-[0_0_15px_rgba(20,184,166,0.3)]"></div>
             <div className="absolute inset-2 border-4 border-violet-500 rounded-full border-b-transparent animate-[spin_2s_linear_reverse] opacity-70"></div>
-            {/* Center icon */}
             <div className="absolute inset-0 flex items-center justify-center bg-white/50 backdrop-blur-sm rounded-full m-3">
               <Shield className="w-10 h-10 text-teal-600 animate-pulse drop-shadow-md" />
             </div>
@@ -221,6 +263,25 @@ export default function ExamSetupPage() {
               <div className="bg-teal-500 h-full rounded-full w-2/3 animate-pulse"></div>
             </div>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (programme === 'IELTS' && (!questions || questions.length === 0)) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white dark:bg-slate-900 rounded-3xl p-8 shadow-xl border border-slate-100 dark:border-slate-800 text-center space-y-4">
+          <div className="w-16 h-16 rounded-2xl bg-amber-50 dark:bg-amber-950 text-amber-600 flex items-center justify-center mx-auto">
+            <Mic className="w-8 h-8" />
+          </div>
+          <h1 className="text-2xl font-bold text-slate-800 dark:text-slate-100">No IELTS Speaking Questions Yet</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+            Your administrator hasn&apos;t uploaded IELTS Speaking questions to the question bank yet. Once a speaking PDF or question set is uploaded in Admin, you can start right away.
+          </p>
+          <Button onClick={() => router.push(dashboardPath)} className="w-full bg-slate-900 hover:bg-slate-800 text-white rounded-xl h-11 font-bold">
+            Return to IELTS Dashboard
+          </Button>
         </div>
       </div>
     );
@@ -240,7 +301,9 @@ export default function ExamSetupPage() {
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-white/10 backdrop-blur-md mb-6 ring-1 ring-white/20 relative z-10">
             <Mic className="w-8 h-8 text-teal-300" />
           </div>
-          <h1 className="text-3xl font-bold mb-2 tracking-tight relative z-10">Speaking Exam</h1>
+          <h1 className="text-3xl font-bold mb-2 tracking-tight relative z-10">
+            {programme === 'IELTS' ? 'IELTS Speaking Exam' : 'Speaking Exam'}
+          </h1>
           <p className="text-slate-300 text-lg max-w-lg mx-auto leading-relaxed relative z-10">
             Welcome, <span className="text-white font-semibold">{studentName}</span>. 
             {step === 'overview' ? ' Please familiarize yourself with the instructions.' : step === 'mictest' ? ' Let\'s test your microphone.' : ' You are ready to begin.'}
@@ -271,14 +334,22 @@ export default function ExamSetupPage() {
               </div>
               <div className="flex-1">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-lg font-bold text-slate-900  mb-1">Part 1: Short Answer and Picture Comparison</h3>
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 mb-1">
+                    {programme === 'IELTS' ? 'Part 1: Introduction & Interview' : 'Part 1: Short Answer and Picture Comparison'}
+                  </h3>
                 </div>
-                <p className="text-slate-600 dark:text-slate-300 dark:text-slate-300  leading-relaxed mb-3">
-                  Questions 1-6. You will have 5-10 seconds to prepare and 30-45 seconds to answer each question.
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed mb-3">
+                  {programme === 'IELTS'
+                    ? 'Everyday personal questions across familiar topics (such as hometown, work/studies, or daily life). Answer naturally and directly.'
+                    : 'Questions 1-6. You will have 5-10 seconds to prepare and 30-45 seconds to answer each question.'}
                 </p>
                 <div className="flex gap-3 text-xs">
-                  <div className="bg-amber-50 dark:bg-amber-950 dark:bg-amber-950 border border-amber-200 px-2.5 py-1 rounded-lg text-amber-700 font-medium">5-10s prep</div>
-                  <div className="bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-lg text-teal-700 font-medium">30-45s answer</div>
+                  <div className="bg-amber-50 dark:bg-amber-950 border border-amber-200 px-2.5 py-1 rounded-lg text-amber-700 font-medium">
+                    {programme === 'IELTS' ? '~5s prep' : '5-10s prep'}
+                  </div>
+                  <div className="bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-lg text-teal-700 font-medium">
+                    {programme === 'IELTS' ? '~25s answer' : '30-45s answer'}
+                  </div>
                 </div>
               </div>
             </div>
@@ -289,32 +360,44 @@ export default function ExamSetupPage() {
               </div>
               <div className="flex-1">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-lg font-bold text-slate-900  mb-1">Part 2: Topic Presentation</h3>
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 mb-1">
+                    {programme === 'IELTS' ? 'Part 2: Individual Long Turn (Cue Card)' : 'Part 2: Topic Presentation'}
+                  </h3>
                 </div>
-                <p className="text-slate-600 dark:text-slate-300 dark:text-slate-300  leading-relaxed mb-3">
-                  Question 7. You will have 60 seconds to prepare and 120 seconds to talk about a specific scenario.
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed mb-3">
+                  {programme === 'IELTS'
+                    ? 'You will receive a Cue Card topic with guiding bullet points. You have 60 seconds to prepare notes and up to 120 seconds to speak at length.'
+                    : 'Question 7. You will have 60 seconds to prepare and 120 seconds to talk about a specific scenario.'}
                 </p>
                 <div className="flex gap-3 text-xs">
-                  <div className="bg-amber-50 dark:bg-amber-950 dark:bg-amber-950 border border-amber-200 px-2.5 py-1 rounded-lg text-amber-700 font-medium">60s prep</div>
+                  <div className="bg-amber-50 dark:bg-amber-950 border border-amber-200 px-2.5 py-1 rounded-lg text-amber-700 font-medium">60s prep</div>
                   <div className="bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-lg text-teal-700 font-medium">120s answer</div>
                 </div>
               </div>
             </div>
 
             <div className="flex items-start gap-4">
-              <div className="bg-amber-50 dark:bg-amber-950 dark:bg-amber-950 text-amber-600 p-3 rounded-xl mt-1">
+              <div className="bg-amber-50 dark:bg-amber-950 text-amber-600 p-3 rounded-xl mt-1">
                 <span className="font-black text-lg">P3</span>
               </div>
               <div className="flex-1">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-lg font-bold text-slate-900  mb-1">Part 3: Abstract Discussion</h3>
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 mb-1">
+                    {programme === 'IELTS' ? 'Part 3: Two-Way Abstract Discussion' : 'Part 3: Abstract Discussion'}
+                  </h3>
                 </div>
-                <p className="text-slate-600 dark:text-slate-300 dark:text-slate-300  leading-relaxed mb-3">
-                  Question 8. You will have 60 seconds to prepare and 120 seconds to discuss abstract concepts.
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed mb-3">
+                  {programme === 'IELTS'
+                    ? 'Broader, more abstract follow-up questions connected to your Part 2 topic. Develop and explain your ideas with examples.'
+                    : 'Question 8. You will have 60 seconds to prepare and 120 seconds to discuss abstract concepts.'}
                 </p>
                 <div className="flex gap-3 text-xs">
-                  <div className="bg-amber-50 dark:bg-amber-950 dark:bg-amber-950 border border-amber-200 px-2.5 py-1 rounded-lg text-amber-700 font-medium">60s prep</div>
-                  <div className="bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-lg text-teal-700 font-medium">120s answer</div>
+                  <div className="bg-amber-50 dark:bg-amber-950 border border-amber-200 px-2.5 py-1 rounded-lg text-amber-700 font-medium">
+                    {programme === 'IELTS' ? '~5s prep' : '60s prep'}
+                  </div>
+                  <div className="bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-lg text-teal-700 font-medium">
+                    {programme === 'IELTS' ? '~45s answer' : '120s answer'}
+                  </div>
                 </div>
               </div>
             </div>
@@ -322,27 +405,31 @@ export default function ExamSetupPage() {
             {!isFullExam && (
               <div className="flex items-start gap-4 mt-8 pt-8 border-t border-slate-100 dark:border-slate-800 dark:border-slate-800">
                 <div className="flex-1">
-                  <h3 className="text-lg font-bold text-slate-900 mb-3">Select Exam Mode</h3>
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 mb-3">Select Exam Mode</h3>
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <button 
+                      type="button"
                       onClick={() => setExamMode('full')}
                       className={`p-3 rounded-xl border text-sm font-semibold transition-all ${examMode === 'full' ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white dark:bg-slate-900 dark:bg-slate-900 border-slate-200 dark:border-slate-700 dark:border-slate-700 text-slate-600 dark:text-slate-300 dark:text-slate-300 hover:border-slate-300'}`}
                     >
                       Full Exam
                     </button>
                     <button 
+                      type="button"
                       onClick={() => setExamMode('part1')}
                       className={`p-3 rounded-xl border text-sm font-semibold transition-all ${examMode === 'part1' ? 'bg-teal-600 border-teal-600 text-white' : 'bg-white dark:bg-slate-900 dark:bg-slate-900 border-slate-200 dark:border-slate-700 dark:border-slate-700 text-slate-600 dark:text-slate-300 dark:text-slate-300 hover:border-slate-300'}`}
                     >
                       Part 1 Only
                     </button>
                     <button 
+                      type="button"
                       onClick={() => setExamMode('part2')}
                       className={`p-3 rounded-xl border text-sm font-semibold transition-all ${examMode === 'part2' ? 'bg-violet-600 border-violet-600 text-white' : 'bg-white dark:bg-slate-900 dark:bg-slate-900 border-slate-200 dark:border-slate-700 dark:border-slate-700 text-slate-600 dark:text-slate-300 dark:text-slate-300 hover:border-slate-300'}`}
                     >
                       Part 2 Only
                     </button>
                     <button 
+                      type="button"
                       onClick={() => setExamMode('part3')}
                       className={`p-3 rounded-xl border text-sm font-semibold transition-all ${examMode === 'part3' ? 'bg-amber-600 border-amber-600 text-white' : 'bg-white dark:bg-slate-900 dark:bg-slate-900 border-slate-200 dark:border-slate-700 dark:border-slate-700 text-slate-600 dark:text-slate-300 dark:text-slate-300 hover:border-slate-300'}`}
                     >
@@ -358,8 +445,8 @@ export default function ExamSetupPage() {
                 <Shield className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-lg font-bold text-slate-900  mb-1">Exam Conditions</h3>
-                <p className="text-slate-600 dark:text-slate-300 dark:text-slate-300  leading-relaxed">
+                <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 mb-1">Exam Conditions</h3>
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
                   Find a quiet room with minimal background noise. Speak clearly and at a natural pace. Use the preparation time to organize your thoughts. The exam will automatically proceed to the next stage when your time is up.
                 </p>
               </div>
@@ -370,7 +457,7 @@ export default function ExamSetupPage() {
             <Button 
               variant="ghost" 
               className="text-slate-500 dark:text-slate-400 dark:text-slate-400 hover:text-slate-900"
-              onClick={() => router.push('/dashboard')}
+              onClick={() => router.push(dashboardPath)}
             >
               Cancel and Return
             </Button>
@@ -393,6 +480,7 @@ export default function ExamSetupPage() {
             {step === 'mictest' && (
               <div className="fade-in">
                 <button
+                  type="button"
                   onClick={() => setStep('overview')}
                   className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-slate-700 mb-6 transition-colors"
                 >
@@ -431,9 +519,9 @@ export default function ExamSetupPage() {
                 <div className="bg-slate-50 dark:bg-slate-950 dark:bg-slate-950  rounded-2xl p-5 mb-8 text-left space-y-2">
                   <p className="text-sm text-muted-foreground  font-medium mb-3">Exam Summary:</p>
                   {[
-                    { label: 'Total Questions', value: `${EXAM_QUESTIONS.length} questions` },
-                    { label: 'Parts', value: '3 parts' },
-                    { label: 'Estimated Duration', value: '~12 minutes' },
+                    { label: 'Total Questions', value: `${activeModeQuestions.length} ${activeModeQuestions.length === 1 ? 'question' : 'questions'}` },
+                    { label: 'Parts', value: examMode === 'full' ? '3 parts' : '1 part' },
+                    { label: 'Estimated Duration', value: `~${estimatedMinutes} minutes` },
                     { label: 'Auto-advance', value: 'Yes (timer-controlled)' },
                   ].map((item) => (
                     <div key={item.label} className="flex justify-between text-sm">

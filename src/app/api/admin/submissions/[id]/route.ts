@@ -22,6 +22,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       teacherName: submission.teacher_name,
       overallScore: submission.overall_score,
       overallCefrBand: submission.overall_band,
+      programme: submission.programme || submission.evaluation_data?.programme || 'CEFR',
       status: 'graded',
       submittedAt: submission.created_at,
       evaluation: submission.evaluation_data,

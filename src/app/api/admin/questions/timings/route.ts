@@ -25,17 +25,22 @@ export async function GET() {
 export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
-    const { part, prep_seconds, speak_seconds } = body;
+    const { part, prep_seconds, speak_seconds, programme } = body;
 
     if (!part || typeof prep_seconds !== 'number' || typeof speak_seconds !== 'number') {
       return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 });
     }
 
-    // 1. Upsert into part_timings
+    const isIelts = programme === 'IELTS' || String(part).startsWith('ielts_');
+    const targetProgramme = isIelts ? 'IELTS' : 'CEFR';
+    const rawPart = String(part).replace(/^ielts_/, '');
+    const timingKey = isIelts ? `ielts_${rawPart}` : rawPart;
+
+    // 1. Upsert into part_timings using programme-scoped key
     const { error: upsertError } = await supabase
       .from('part_timings')
       .upsert({ 
-        part, 
+        part: timingKey, 
         prep_seconds, 
         speak_seconds,
         updated_at: new Date().toISOString()
@@ -45,17 +50,18 @@ export async function PATCH(req: NextRequest) {
       throw upsertError;
     }
 
-    // 2. Update all existing questions for this part
+    // 2. Update existing questions ONLY within the target programme
     const { error: updateError } = await supabase
       .from('questions')
       .update({ prep_seconds, speak_seconds })
-      .eq('part', part);
+      .eq('part', rawPart)
+      .eq('programme', targetProgramme);
 
     if (updateError) {
       throw updateError;
     }
 
-    return NextResponse.json({ success: true, part, prep_seconds, speak_seconds });
+    return NextResponse.json({ success: true, part: timingKey, rawPart, programme: targetProgramme, prep_seconds, speak_seconds });
   } catch (error: any) {
     console.error('Error updating timings:', error);
     return NextResponse.json({ error: error.message }, { status: 500 });

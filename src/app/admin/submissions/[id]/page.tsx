@@ -56,39 +56,57 @@ export default function SubmissionDetailPage({
   if (!submission || !submission.evaluation) notFound();
 
   const ev = submission.evaluation;
+  const isIelts =
+    submission.programme === 'IELTS' ||
+    ev.programme === 'IELTS' ||
+    ev.overall_band !== undefined;
+  const maxScoreDisplay = isIelts && (!ev.examType || ev.examType === 'speaking')
+    ? '9.0'
+    : String(ev.max_score || 75);
 
   const exportPDF = () => {
+    const criteriaLines = ev.criteria_ratings
+      ? [
+          `- Grammar: ${ev.criteria_ratings.grammar_accuracy ?? '-'}`,
+          `- Vocabulary: ${ev.criteria_ratings.lexical_resource ?? '-'}`,
+          `- Fluency / Cohesion: ${ev.criteria_ratings.fluency_coherence ?? ev.criteria_ratings.coherence_cohesion ?? '-'}`,
+          `- Task / Pronunciation: ${ev.criteria_ratings.pronunciation ?? ev.criteria_ratings.task_achievement ?? '-'}`,
+        ].join('\n')
+      : [
+          `- Fluency: ${ev.fluency_score ?? '-'} / ${maxScoreDisplay}`,
+          `- ${isIelts ? 'Lexical Resource' : 'Interaction'}: ${ev.lexical_score ?? '-'} / ${maxScoreDisplay}`,
+          `- Grammar: ${ev.grammar_score ?? '-'} / ${maxScoreDisplay}`,
+          `- Pronunciation: ${ev.pronunciation_score ?? '-'} / ${maxScoreDisplay}`,
+        ].join('\n');
+
     const content = `
-Alpha LC — UZBMB Submission Report
+Alpha LC — ${isIelts ? 'IELTS' : 'UZBMB'} Submission Report
 ==============================
 Student: ${submission.studentName}
 Group: ${submission.groupName}
 Teacher: ${submission.teacherName}
 Date: ${formatDate(submission.submittedAt)}
-CEFR Level: ${ev.cefr_level}
-Total Score: ${ev.total_score} / 75
+${isIelts ? 'CEFR Equivalent' : 'CEFR Level'}: ${ev.cefr_level}
+${isIelts ? 'Overall Band' : 'Total Score'}: ${ev.total_score} / ${maxScoreDisplay}
 
 Criteria Ratings:
-- Grammar: ${ev.criteria_ratings.grammar_accuracy}
-- Vocabulary: ${ev.criteria_ratings.lexical_resource}
-- Fluency: ${ev.criteria_ratings.fluency_coherence}
-- Pronunciation: ${ev.criteria_ratings.pronunciation}
+${criteriaLines}
 
 Strengths:
-${(ev.strengths || []).map((s: string) => '- ' + s).join('\n')}
+${(ev.strengths || ev.global_feedback?.strengths || []).map((s: string) => '- ' + s).join('\n')}
 
 Areas for Improvement:
-${(ev.areas_for_improvement || []).map((s: string) => '- ' + s).join('\n')}
+${(ev.areas_for_improvement || ev.global_feedback?.areas_for_improvement || []).map((s: string) => '- ' + s).join('\n')}
 
 Detailed Question Analysis / Transcripts:
-${ev.question_responses ? ev.question_responses.map((qr: any) => `[Question: ${qr.question_id}]\n${qr.question_text}\nTranscript: "${qr.transcript}"\nGrammar: ${qr.grammar_feedback}\nPronunciation: ${qr.pronunciation_notes}\n`).join('\n') : EXAM_QUESTIONS.map(q => `[${q.partLabel} - ${q.id}]\n${q.text}\nTranscript: "${ev.transcripts?.[q.id] || '[No transcript]'}"\n`).join('\n')}
+${ev.question_responses ? ev.question_responses.map((qr: any, idx: number) => `[Question ${idx + 1}${qr.part ? ` - Part ${qr.part}` : ''}]\n${qr.question_text}\nTranscript: "${qr.transcript}"\nGrammar: ${qr.grammar_feedback}\nPronunciation: ${qr.pronunciation_notes}\n`).join('\n') : EXAM_QUESTIONS.map(q => `[${q.partLabel} - ${q.id}]\n${q.text}\nTranscript: "${ev.transcripts?.[q.id] || '[No transcript]'}"\n`).join('\n')}
     `.trim();
 
     const blob = new Blob([content], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `uzbmb-submission-${submission.studentName.replace(/\s+/g, '-')}.txt`;
+    a.download = `${isIelts ? 'ielts' : 'uzbmb'}-submission-${submission.studentName.replace(/\s+/g, '-')}.txt`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -131,7 +149,9 @@ ${ev.question_responses ? ev.question_responses.map((qr: any) => `[Question: ${q
             </div>
             <div>
               <h1 className="text-xl font-bold text-slate-800 dark:text-slate-200 dark:text-slate-200">{submission.studentName}</h1>
-              <div className="text-sm text-slate-500 dark:text-slate-400 dark:text-slate-400 font-medium">{submission.status.toUpperCase()}</div>
+              <div className="text-sm text-slate-500 dark:text-slate-400 dark:text-slate-400 font-medium">
+                {submission.status.toUpperCase()} · {isIelts ? 'IELTS' : 'CEFR'}
+              </div>
             </div>
           </div>
           <div className="flex flex-wrap gap-4 text-sm text-slate-600 dark:text-slate-300 dark:text-slate-300">
@@ -185,17 +205,21 @@ ${ev.question_responses ? ev.question_responses.map((qr: any) => `[Question: ${q
 
       {/* Hero Score Card */}
       <div className="bg-white dark:bg-slate-900 dark:bg-slate-900 rounded-3xl p-8 shadow-sm border border-slate-100 dark:border-slate-800 dark:border-slate-800 text-center">
-        <h2 className="text-sm font-semibold text-slate-400 dark:text-slate-500 dark:text-slate-500 uppercase tracking-widest mb-6">Official UZBMB Score</h2>
+        <h2 className="text-sm font-semibold text-slate-400 dark:text-slate-500 dark:text-slate-500 uppercase tracking-widest mb-6">
+          {isIelts ? 'Official IELTS Band Score' : 'Official UZBMB Score'}
+        </h2>
         <div className="flex flex-col md:flex-row items-center justify-center gap-12">
 
           <div className="flex flex-col items-center">
             <div className="relative flex items-center justify-center w-40 h-40 rounded-full border-8 border-teal-100 bg-teal-50 shadow-inner">
               <div className="text-5xl font-black text-teal-600">
-                {ev.total_score}
+                {isIelts && (!ev.examType || ev.examType === 'speaking') ? Number(ev.total_score || 0).toFixed(1) : ev.total_score}
               </div>
-              <div className="absolute bottom-6 text-sm font-bold text-teal-600/70">/ {ev.max_score || 75}</div>
+              <div className="absolute bottom-6 text-sm font-bold text-teal-600/70">/ {maxScoreDisplay}</div>
             </div>
-            <p className="mt-4 font-medium text-slate-600 dark:text-slate-300 dark:text-slate-300">Total Score</p>
+            <p className="mt-4 font-medium text-slate-600 dark:text-slate-300 dark:text-slate-300">
+              {isIelts ? 'Overall Band' : 'Total Score'}
+            </p>
           </div>
 
           <div className="h-24 w-px bg-slate-100 dark:bg-slate-800 dark:bg-slate-800 hidden md:block" />
@@ -206,7 +230,9 @@ ${ev.question_responses ? ev.question_responses.map((qr: any) => `[Question: ${q
                 {ev.cefr_level}
               </div>
             </div>
-            <p className="mt-4 font-medium text-slate-600 dark:text-slate-300 dark:text-slate-300">CEFR Level</p>
+            <p className="mt-4 font-medium text-slate-600 dark:text-slate-300 dark:text-slate-300">
+              {isIelts ? 'CEFR Equivalent' : 'CEFR Level'}
+            </p>
           </div>
 
         </div>
@@ -287,15 +313,21 @@ ${ev.question_responses ? ev.question_responses.map((qr: any) => `[Question: ${q
             </h3>
             <div className="space-y-4">
               {[
-                { label: 'Grammar', val: ev.grammar_score || '-', fb: ev.feedback?.grammar || '' },
-                { label: 'Interaction', val: ev.lexical_score || '-', fb: ev.feedback?.interaction || ev.feedback?.vocabulary || '' },
-                { label: 'Fluency', val: ev.fluency_score || '-', fb: ev.feedback?.fluency || '' },
-                { label: 'Pronunciation', val: ev.pronunciation_score || '-', fb: ev.feedback?.pronunciation || '' },
+                { label: 'Grammar', val: ev.grammar_score ?? '-', fb: ev.feedback?.grammar || '' },
+                {
+                  label: isIelts ? 'Lexical Resource' : 'Interaction',
+                  val: ev.lexical_score ?? '-',
+                  fb: ev.feedback?.lexical || ev.feedback?.interaction || ev.feedback?.vocabulary || '',
+                },
+                { label: 'Fluency', val: ev.fluency_score ?? '-', fb: ev.feedback?.fluency || '' },
+                { label: 'Pronunciation', val: ev.pronunciation_score ?? '-', fb: ev.feedback?.pronunciation || '' },
               ].map((crit) => (
                 <div key={crit.label} className="border-b border-slate-50 pb-4 last:border-0 last:pb-0">
                   <div className="flex justify-between items-center mb-2">
                     <span className="font-medium text-slate-700 dark:text-slate-300 dark:text-slate-300">{crit.label}</span>
-                    <Badge className="bg-blue-100 text-blue-700 hover:bg-blue-200 border-none px-3">{crit.val}</Badge>
+                    <Badge className="bg-blue-100 text-blue-700 hover:bg-blue-200 border-none px-3">
+                      {crit.val !== '-' && isIelts ? `${Number(crit.val).toFixed(1)} / 9.0` : crit.val}
+                    </Badge>
                   </div>
                   <p className="text-sm text-slate-500 dark:text-slate-400 dark:text-slate-400 leading-relaxed">{crit.fb}</p>
                 </div>
@@ -397,14 +429,21 @@ ${ev.question_responses ? ev.question_responses.map((qr: any) => `[Question: ${q
       ) : ev.question_responses && ev.question_responses.length > 0 ? (
         <div className="space-y-6">
           <h3 className="font-bold text-slate-800 dark:text-slate-200 dark:text-slate-200 text-xl">Detailed Question Analysis</h3>
-          {ev.question_responses.map((qr: any) => (
-            <div key={qr.question_id} className="bg-white dark:bg-slate-900 dark:bg-slate-900 rounded-2xl p-6 shadow-sm border border-slate-100 dark:border-slate-800 dark:border-slate-800 flex flex-col gap-4">
+          {ev.question_responses.map((qr: any, idx: number) => (
+            <div key={`${qr.question_id}-${idx}`} className="bg-white dark:bg-slate-900 dark:bg-slate-900 rounded-2xl p-6 shadow-sm border border-slate-100 dark:border-slate-800 dark:border-slate-800 flex flex-col gap-4">
               <div className="flex justify-between items-start">
                 <div className="space-y-1">
-                  <Badge variant="outline" className="text-slate-500 dark:text-slate-400 dark:text-slate-400 border-slate-200 dark:border-slate-700 dark:border-slate-700 uppercase mb-1">
-                    Question {qr.question_id.replace('q', '')}
-                  </Badge>
-                  <p className="text-sm font-semibold text-slate-700 dark:text-slate-300 dark:text-slate-300">{qr.question_text}</p>
+                  <div className="flex items-center gap-2 mb-1">
+                    <Badge variant="outline" className="text-slate-500 dark:text-slate-400 dark:text-slate-400 border-slate-200 dark:border-slate-700 dark:border-slate-700 uppercase">
+                      Question {idx + 1}
+                    </Badge>
+                    {qr.part && (
+                      <Badge variant="outline" className="text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-800 uppercase">
+                        Part {String(qr.part).replace(/^part/i, '')}
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="text-sm font-semibold text-slate-700 dark:text-slate-300 dark:text-slate-300 whitespace-pre-line">{qr.question_text}</p>
                 </div>
               </div>
 

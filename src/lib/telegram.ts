@@ -58,6 +58,7 @@ export async function sendFinalSpeakingEvaluationToTelegram(
     const { telegram_bot_token, telegram_chat_id } = data.value;
     if (!telegram_bot_token || !telegram_chat_id) return;
 
+    const isIelts = evaluationJSON.programme === 'IELTS' || evaluationJSON.overall_band !== undefined;
     const totalScore = evaluationJSON.total_score || 0;
     const fluency = evaluationJSON.fluency_score || 0;
     const lexical = evaluationJSON.lexical_score || 0;
@@ -65,7 +66,9 @@ export async function sendFinalSpeakingEvaluationToTelegram(
     const pronunciation = evaluationJSON.pronunciation_score || 0;
 
     // 1. Build summary caption
-    let caption = `🎙 <b>Speaking Exam Final</b>\n👤 <b>Student:</b> ${studentName}\n📝 <b>Total Score:</b> ${totalScore}/75\n`;
+    let caption = isIelts
+      ? `🎙 <b>IELTS Speaking Exam Final</b>\n👤 <b>Student:</b> ${studentName}\n📝 <b>Overall Band:</b> ${Number(totalScore).toFixed(1)} / 9.0 (${evaluationJSON.cefr_level || ''})\n`
+      : `🎙 <b>Speaking Exam Final</b>\n👤 <b>Student:</b> ${studentName}\n📝 <b>Total Score:</b> ${totalScore}/75\n`;
     caption += `📊 <b>F:</b> ${fluency} | <b>L:</b> ${lexical} | <b>G:</b> ${grammar} | <b>P:</b> ${pronunciation}\n`;
     caption += `⏰ <b>Time:</b> ${new Date().toLocaleString('en-US', { timeZone: 'Asia/Tashkent' })}\n`;
     
