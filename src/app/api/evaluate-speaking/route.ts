@@ -117,15 +117,16 @@ export async function POST(req: NextRequest) {
 
     // Inject early-finish timing context for Part 2 and Part 3
     const earlyFinishNotes: string[] = [];
+    const earlyFinishGraceSeconds = programme === 'IELTS' ? 30 : 15;
     for (const [groupId, duration] of Object.entries(recordingDurations)) {
       if (groupId.startsWith('part2') || groupId.startsWith('part3')) {
         const secondsEarly = PART2_3_TIME_LIMIT - duration;
         if (secondsEarly > 0) {
           const partLabel = groupId.startsWith('part2') ? 'Part 2' : 'Part 3';
-          if (secondsEarly <= 30) {
-            earlyFinishNotes.push(`TIMING NOTE — ${partLabel}: Student finished ${secondsEarly} seconds early (within the 30-second grace window). Do NOT penalize for finishing early. Evaluate only what was said.`);
+          if (secondsEarly <= earlyFinishGraceSeconds) {
+            earlyFinishNotes.push(`TIMING NOTE — ${partLabel}: Student finished ${secondsEarly} seconds early (within the ${earlyFinishGraceSeconds}-second grace window). Do NOT penalize for finishing early. Evaluate only what was said.`);
           } else {
-            earlyFinishNotes.push(`TIMING NOTE — ${partLabel}: Student finished ${secondsEarly} seconds early (exceeded the 30-second grace). This is a significantly short response. Apply appropriate deductions to Fluency & Coherence for insufficient speech duration.`);
+            earlyFinishNotes.push(`TIMING NOTE — ${partLabel}: Student finished ${secondsEarly} seconds early (exceeded the ${earlyFinishGraceSeconds}-second grace). This is a significantly short response. Apply appropriate deductions to Fluency & Coherence for insufficient speech duration.`);
           }
         }
       }
