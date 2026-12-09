@@ -37,7 +37,9 @@ Your task is to extract ONLY actual candidate-facing speaking prompts and struct
 5. **PART 3 (Two-Way Abstract Discussion — \`part: "part3"\`)**:
    - Extract EVERY Part 3 discussion question as a **SEPARATE** object in the \`questions\` array. NEVER merge multiple Part 3 questions into a single text block!
    - Set \`question_type: "standard"\` (IELTS Part 3 is NOT a FOR/AGAINST table debate), \`prep_seconds: 5\`, \`speak_seconds: 45\`.
-   - **CRITICAL TOPIC LINKING**: If the PDF pairs a Part 3 section with a Part 2 Cue Card (as in standard IELTS tests), you MUST set every paired Part 3 question's \`topic\` to the **EXACT SAME \`topic\` string** used on its corresponding Part 2 Cue Card (e.g., \`"Memorable Journey"\`)! Our exam engine uses exact \`topic\` matching to pair Part 3 follow-up questions with the student's Part 2 Cue Card.
+   - **CRITICAL TOPIC LINKING (IGNORE PART 3 SUB-HEADINGS)**:
+     - Official IELTS PDFs (such as Cambridge books) often print bold sub-headings inside Part 3 (e.g., "Discussion topics: Children and reading / Electronic books"). **DO NOT** use those sub-headings as separate \`topic\` names!
+     - Every Part 3 question paired with a Part 2 Cue Card MUST have the **EXACT CHARACTER-FOR-CHARACTER SAME \`topic\` string** as that Part 2 Cue Card (e.g., \`"Memorable Journey"\`), because in real IELTS Part 3 always continues Part 2's topic while Part 1 covers separate everyday sub-topics.
 
 ### OUTPUT JSON SCHEMA:
 Return ONLY a raw, valid JSON object matching this exact structure (NO markdown code blocks like \`\`\`json):
@@ -218,6 +220,31 @@ export async function POST(req: NextRequest) {
         };
       })
       .filter((q) => q.text.length > 3);
+
+    // Deterministic IELTS Part 2 -> Part 3 sequential topic lock:
+    // Whenever Part 3 questions immediately follow a Part 2 Cue Card in the same extracted test block,
+    // lock their topic to that Part 2 Cue Card's topic (even if the PDF had Part 3 sub-headings).
+    if (programme === 'IELTS') {
+      const allPart2Topics = new Set(
+        normalizedQuestions
+          .filter((q) => q.part === 'part2' && q.topic)
+          .map((q) => q.topic.toLowerCase())
+      );
+      let activePart2Topic: string | null = null;
+
+      for (const q of normalizedQuestions) {
+        if (q.part === 'part1') {
+          // A new Part 1 block starts a new full test, resetting the sequential Part 2 tracker
+          activePart2Topic = null;
+        } else if (q.part === 'part2') {
+          activePart2Topic = q.topic;
+        } else if (q.part === 'part3' && activePart2Topic) {
+          if (!allPart2Topics.has(q.topic.toLowerCase())) {
+            q.topic = activePart2Topic;
+          }
+        }
+      }
+    }
 
     if (normalizedQuestions.length === 0) {
       return NextResponse.json(

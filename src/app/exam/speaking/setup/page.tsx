@@ -67,67 +67,195 @@ export default function ExamSetupPage() {
         let finalRawQuestions: any[] = [];
 
         if (activeProg === 'IELTS') {
-          // Part 1: 8 questions (across 2 topics)
-          const part1Pool = (data || []).filter(q => q.part === 'part1' || q.part === 'part1_2');
-          const part1Topics = Array.from(
-            new Set(part1Pool.map(q => (q.topic || '').trim().toLowerCase()).filter(Boolean))
-          );
-          const selectedTopics = shuffle(part1Topics).slice(0, 2);
-          
-          let p1Questions: any[] = [];
-          for (const topicKey of selectedTopics) {
-            const topicQs = shuffle(
-              part1Pool.filter(q => (q.topic || '').trim().toLowerCase() === topicKey)
-            ).slice(0, 4);
-            p1Questions.push(...topicQs);
-          }
-          // Fallback if not enough topics/questions
-          if (p1Questions.length < 8) {
-             const remaining = shuffle(part1Pool.filter(q => !p1Questions.includes(q))).slice(0, 8 - p1Questions.length);
-             p1Questions.push(...remaining);
-          }
+          if (!data || data.length === 0) {
+            finalRawQuestions = [];
+          } else {
+            const ieltsP1Timing = timingsMap['ielts_part1'] || { prep_seconds: 5, speak_seconds: 25 };
+            const ieltsP2Timing = timingsMap['ielts_part2'] || { prep_seconds: 60, speak_seconds: 120 };
+            const ieltsP3Timing = timingsMap['ielts_part3'] || { prep_seconds: 5, speak_seconds: 45 };
 
-          // Part 2: 1 Cue Card question
-          const part2Pool = (data || []).filter(q => q.part === 'part2');
-          const p2Selected = shuffle(part2Pool)[0];
-          const p2TopicKey = p2Selected?.topic ? p2Selected.topic.trim().toLowerCase() : null;
+            // 1. Authentic IELTS Part 1 Introduction & Warm-Up Build-Up (3 progressive questions)
+            const introOpeners = [
+              'Good day, and welcome to the IELTS Speaking test. To start off, could you tell me a little bit about yourself?',
+              'Welcome to your IELTS Speaking test. First of all, please introduce yourself and tell me a little about where you live.',
+              'Hello, and welcome to the Speaking test. Let’s start with a brief introduction—could you tell me a little bit about yourself and your background?',
+            ];
+            const introRoleQuestions = [
+              'Let’s talk a little more about what you do. Are you currently a student, or do you work?',
+              'Now, tell me about your daily life—do you work, or are you a student at the moment?',
+              'Moving on to what you do every day: are you studying right now, or are you working?',
+            ];
+            const introBuildUpQuestions = [
+              'What do you enjoy most about your studies or your job, and why did you choose it?',
+              'What subjects are you focusing on—or what does your work involve—and what part of it interests you most?',
+              'What does a typical weekday look like for you as a student or at work?',
+              'How important is what you are studying or doing right now for your future plans?',
+            ];
 
-          // Part 3: 5 follow-up questions related to Part 2 (case-insensitive topic match)
-          const part3Pool = (data || []).filter(q => q.part === 'part3');
-          let p3Questions: any[] = [];
-          if (p2TopicKey) {
-            p3Questions = shuffle(
-              part3Pool.filter(q => (q.topic || '').trim().toLowerCase() === p2TopicKey)
-            ).slice(0, 5);
+            const warmupQuestions = [
+              {
+                id: 'ielts_intro_1',
+                part: 'part1',
+                topic: 'Introduction',
+                text: shuffle(introOpeners)[0],
+                prep_seconds: ieltsP1Timing.prep_seconds,
+                speak_seconds: ieltsP1Timing.speak_seconds,
+              },
+              {
+                id: 'ielts_intro_2',
+                part: 'part1',
+                topic: 'Introduction',
+                text: shuffle(introRoleQuestions)[0],
+                prep_seconds: ieltsP1Timing.prep_seconds,
+                speak_seconds: ieltsP1Timing.speak_seconds,
+              },
+              {
+                id: 'ielts_intro_3',
+                part: 'part1',
+                topic: 'Introduction',
+                text: shuffle(introBuildUpQuestions)[0],
+                prep_seconds: ieltsP1Timing.prep_seconds,
+                speak_seconds: ieltsP1Timing.speak_seconds,
+              },
+            ];
+
+            // Helper to normalize & match related topics (exact match first, then stemmed keyword overlap)
+            const stopWords = new Set(['a', 'an', 'the', 'and', 'or', 'of', 'in', 'on', 'to', 'for', 'with', 'about', 'your', 'my', 'time', 'thing', 'person', 'place', 'part']);
+            const stemWord = (w: string) => w.replace(/(ies)$/, 'y').replace(/(ing|es|s)$/, '');
+            const getTopicTokens = (t?: string) =>
+              (t || '')
+                .toLowerCase()
+                .replace(/[^a-z0-9\s]/g, ' ')
+                .split(/\s+/)
+                .map(stemWord)
+                .filter((w) => w.length >= 3 && !stopWords.has(w));
+
+            const topicsMatch = (a?: string, b?: string): 'exact' | 'related' | false => {
+              const normA = (a || '').trim().toLowerCase();
+              const normB = (b || '').trim().toLowerCase();
+              if (!normA || !normB) return false;
+              if (normA === normB) return 'exact';
+              const tokensA = getTopicTokens(normA);
+              const tokensB = new Set(getTopicTokens(normB));
+              if (tokensA.length === 0 || tokensB.size === 0) return false;
+              return tokensA.some((tok) => tokensB.has(tok)) ? 'related' : false;
+            };
+
+            const genericTopicLabels = new Set(['general', 'interview', 'part 1', 'part1', 'part 2', 'part2', 'part 3', 'part3', 'introduction', 'personal', 'personal questions', 'discussion', 'cue card']);
+            const hasTransitionPrefix = (txt: string) => /^(now[,\s]|let['’]s\s|moving on|we['’]ve been)/i.test(txt.trim());
+
+            // 2. Filter Part 1, Part 2, and Part 3 pools
+            const redundantWarmupRegex = /\b(work or (are you )?a student|are you a student or do you work|what is your full name|tell me (a little )?about yourself)\b/i;
+            const part1Pool = data
+              .filter(q => q.part === 'part1' || q.part === 'part1_2')
+              .filter(q => !redundantWarmupRegex.test(q.text || ''));
+            const part2Pool = data.filter(q => q.part === 'part2');
+            const part3Pool = data.filter(q => q.part === 'part3');
+
+            // 3. Select Part 2 + Part 3 FIRST so they are GUARANTEED to share the same topic
+            // Find which Part 2 Cue Cards have matching Part 3 questions (and bonus if Part 1 also has that topic)
+            const findMatchingPart3 = (cueTopic?: string) => {
+              if (!cueTopic || genericTopicLabels.has(cueTopic.trim().toLowerCase())) return [];
+              const exact = part3Pool.filter(q => topicsMatch(q.topic, cueTopic) === 'exact');
+              if (exact.length > 0) return exact;
+              // Related fallback: pick ONE cohesive related Part 3 topic (never mix multiple different Part 3 topics)
+              const related = part3Pool.filter(q => topicsMatch(q.topic, cueTopic) === 'related');
+              if (related.length === 0) return [];
+              const bestRelatedTopic = (related[0].topic || '').trim().toLowerCase();
+              return related.filter(q => (q.topic || '').trim().toLowerCase() === bestRelatedTopic);
+            };
+
+            const pairedP2Candidates = part2Pool.filter(p2 => findMatchingPart3(p2.topic).length > 0);
+            const p2CandidatePool = pairedP2Candidates.length > 0 ? pairedP2Candidates : part2Pool;
+
+            const p2Selected = shuffle(p2CandidatePool)[0];
+            let p3Questions = p2Selected ? shuffle(findMatchingPart3(p2Selected.topic)).slice(0, 5) : [];
+
+            // CRITICAL: In real IELTS, Part 3 NEVER jumps away from Part 2's topic.
+            // Do NOT pad Part 3 with random unrelated topics if p3Questions already has >= 1 matching questions!
+            // Only if p3Questions is completely empty (0 matching Part 3 questions in DB), pick ONE single Part 3 topic cohesively.
+            if (p3Questions.length === 0 && part3Pool.length > 0) {
+              const p3Topics = Array.from(new Set(part3Pool.map(q => (q.topic || '').trim().toLowerCase()).filter(Boolean)));
+              const fallbackP3Topic = shuffle(p3Topics)[0];
+              p3Questions = shuffle(
+                fallbackP3Topic
+                  ? part3Pool.filter(q => (q.topic || '').trim().toLowerCase() === fallbackP3Topic)
+                  : part3Pool
+              ).slice(0, 5);
+            }
+
+            // 4. Select 2 Part 1 Topics DISTINCT from Part 2's topic (authentic real IELTS rule:
+            // Part 1 covers Intro + 2 everyday topics, then Part 2 deliberately jumps to a brand-new topic that Part 3 continues).
+            const warmupTopicNames = new Set(['introduction', 'work', 'study', 'studies', 'work or studies', 'work and studies', 'work/studies']);
+            const allP1Topics = Array.from(
+              new Set(part1Pool.map(q => (q.topic || '').trim().toLowerCase()).filter(Boolean))
+            );
+
+            const isDistinctFromP2 = (t: string) =>
+              !p2Selected?.topic || topicsMatch(t, p2Selected.topic) === false;
+
+            const distinctFreshTopics = shuffle(
+              allP1Topics.filter(t => isDistinctFromP2(t) && !warmupTopicNames.has(t))
+            );
+            const overlappingOrWarmupTopics = shuffle(
+              allP1Topics.filter(t => !distinctFreshTopics.includes(t))
+            );
+            const selectedTopics = [...distinctFreshTopics, ...overlappingOrWarmupTopics].slice(0, 2);
+
+            let uploadedP1Questions: any[] = [];
+            selectedTopics.forEach((topicKey, topicIdx) => {
+              const topicQs = shuffle(
+                part1Pool.filter(q => (q.topic || '').trim().toLowerCase() === topicKey)
+              ).slice(0, 3);
+
+              topicQs.forEach((q, qIdx) => {
+                let text = (q.text || '').trim();
+                const cleanTopic = (q.topic || '').trim();
+                if (qIdx === 0 && cleanTopic && !genericTopicLabels.has(cleanTopic.toLowerCase()) && !hasTransitionPrefix(text)) {
+                  text =
+                    topicIdx === 0
+                      ? `Now, let’s move on to the topic of ${cleanTopic.toLowerCase()}. ${text}`
+                      : `Let’s talk about a different topic now: ${cleanTopic.toLowerCase()}. ${text}`;
+                }
+                uploadedP1Questions.push({ ...q, text });
+              });
+            });
+
+            if (uploadedP1Questions.length === 0 && part1Pool.length > 0) {
+              uploadedP1Questions = shuffle(part1Pool).slice(0, 6);
+            }
+
+            p3Questions = p3Questions.map((q, idx) => {
+              let text = (q.text || '').trim();
+              if (idx === 0 && !hasTransitionPrefix(text)) {
+                const p2CleanTopic = (p2Selected?.topic || q.topic || '').trim();
+                text = p2CleanTopic && !genericTopicLabels.has(p2CleanTopic.toLowerCase())
+                  ? `We’ve been talking about ${p2CleanTopic.toLowerCase()}, and now let’s move on to Part 3 to discuss some broader questions on this topic. ${text}`
+                  : `Now let’s move on to Part 3 and discuss some more general, abstract questions. ${text}`;
+              }
+              return { ...q, text };
+            });
+
+            finalRawQuestions = [
+              ...warmupQuestions,
+              ...uploadedP1Questions.map(q => ({
+                ...q,
+                part: 'part1',
+                prep_seconds: q.prep_seconds ?? ieltsP1Timing.prep_seconds,
+                speak_seconds: q.speak_seconds ?? ieltsP1Timing.speak_seconds,
+              })),
+              ...(p2Selected ? [{
+                ...p2Selected,
+                prep_seconds: p2Selected.prep_seconds ?? ieltsP2Timing.prep_seconds,
+                speak_seconds: p2Selected.speak_seconds ?? ieltsP2Timing.speak_seconds,
+              }] : []),
+              ...p3Questions.map(q => ({
+                ...q,
+                prep_seconds: q.prep_seconds ?? ieltsP3Timing.prep_seconds,
+                speak_seconds: q.speak_seconds ?? ieltsP3Timing.speak_seconds,
+              })),
+            ];
           }
-          // Fallback if not enough matching topic questions
-          if (p3Questions.length < 5) {
-             const remaining = shuffle(part3Pool.filter(q => !p3Questions.includes(q))).slice(0, 5 - p3Questions.length);
-             p3Questions.push(...remaining);
-          }
-
-          const ieltsP1Timing = timingsMap['ielts_part1'] || { prep_seconds: 5, speak_seconds: 25 };
-          const ieltsP2Timing = timingsMap['ielts_part2'] || { prep_seconds: 60, speak_seconds: 120 };
-          const ieltsP3Timing = timingsMap['ielts_part3'] || { prep_seconds: 5, speak_seconds: 45 };
-
-          finalRawQuestions = [
-            ...p1Questions.map(q => ({
-              ...q,
-              part: 'part1',
-              prep_seconds: q.prep_seconds ?? ieltsP1Timing.prep_seconds,
-              speak_seconds: q.speak_seconds ?? ieltsP1Timing.speak_seconds,
-            })),
-            ...(p2Selected ? [{
-              ...p2Selected,
-              prep_seconds: p2Selected.prep_seconds ?? ieltsP2Timing.prep_seconds,
-              speak_seconds: p2Selected.speak_seconds ?? ieltsP2Timing.speak_seconds,
-            }] : []),
-            ...p3Questions.map(q => ({
-              ...q,
-              prep_seconds: q.prep_seconds ?? ieltsP3Timing.prep_seconds,
-              speak_seconds: q.speak_seconds ?? ieltsP3Timing.speak_seconds,
-            })),
-          ];
         } else {
           // CEFR
           // Part 1: 3 standard
