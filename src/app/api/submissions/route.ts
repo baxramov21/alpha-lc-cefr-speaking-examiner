@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin as supabase } from '@/lib/supabase';
 import { evaluationSchema } from '@/lib/schemas/evaluation';
 import { verifyStudentSessionToken } from '@/lib/sessionToken';
 
@@ -20,6 +20,20 @@ export async function POST(req: NextRequest) {
     // This allows us to filter submissions by exam type without running a DB migration
     if (examType) {
       evaluation.examType = examType;
+    }
+
+    // Preserve subscores inside evaluation_data JSONB (public.submissions stores subscores in evaluation_data)
+    if (fluencyScore !== undefined && fluencyScore !== null && evaluation.fluency_score === undefined) {
+      evaluation.fluency_score = fluencyScore;
+    }
+    if (lexicalScore !== undefined && lexicalScore !== null && evaluation.lexical_score === undefined) {
+      evaluation.lexical_score = lexicalScore;
+    }
+    if (grammarScore !== undefined && grammarScore !== null && evaluation.grammar_score === undefined) {
+      evaluation.grammar_score = grammarScore;
+    }
+    if (pronunciationScore !== undefined && pronunciationScore !== null && evaluation.pronunciation_score === undefined) {
+      evaluation.pronunciation_score = pronunciationScore;
     }
 
     // Fix #2: Verify the student session token (signed JWT) and extract the passcode.
@@ -60,10 +74,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid or inactive passcode' }, { status: 403 });
     }
 
-    const resolvedProgramme = session.programme === 'IELTS' ? 'IELTS' : session.programme === 'GRAMMAR' ? 'GRAMMAR' : 'CEFR';
+    const resolvedProgramme =
+      session.programme === 'IELTS' || evaluation.programme === 'IELTS'
+        ? 'IELTS'
+        : session.programme === 'GRAMMAR'
+          ? 'GRAMMAR'
+          : 'CEFR';
     evaluation.programme = resolvedProgramme;
 
-    // 1. Insert the submission
+    // 1. Insert the submission (only columns present in public.submissions)
     const { data: submissionData, error: submissionError } = await supabase
       .from('submissions')
       .insert({
@@ -74,10 +93,6 @@ export async function POST(req: NextRequest) {
         programme: resolvedProgramme,
         overall_score: overallScore,
         overall_band: overallBand,
-        fluency_score: fluencyScore ?? 0,
-        lexical_score: lexicalScore ?? 0,
-        grammar_score: grammarScore ?? 0,
-        pronunciation_score: pronunciationScore ?? 0,
         evaluation_data: evaluation
       })
       .select('id')

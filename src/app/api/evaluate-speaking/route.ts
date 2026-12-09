@@ -155,21 +155,39 @@ export async function POST(req: NextRequest) {
 
     if (programme === 'IELTS') {
       // Normalize IELTS format to internal format
-      evaluationJSON.fluency_score = evaluationJSON.fluency_band;
-      evaluationJSON.lexical_score = evaluationJSON.lexical_band;
-      evaluationJSON.grammar_score = evaluationJSON.grammar_band;
-      evaluationJSON.pronunciation_score = evaluationJSON.pronunciation_band;
-      evaluationJSON.total_score = evaluationJSON.overall_band;
-      evaluationJSON.cefr_level = evaluationJSON.cefr_equivalent;
+      const fBand = Number(evaluationJSON.fluency_band ?? evaluationJSON.fluency_score ?? 0) || 0;
+      const lBand = Number(evaluationJSON.lexical_band ?? evaluationJSON.lexical_score ?? 0) || 0;
+      const gBand = Number(evaluationJSON.grammar_band ?? evaluationJSON.grammar_score ?? 0) || 0;
+      const pBand = Number(evaluationJSON.pronunciation_band ?? evaluationJSON.pronunciation_score ?? 0) || 0;
+      const overallBand =
+        Number(evaluationJSON.overall_band ?? evaluationJSON.total_score) ||
+        Math.round(((fBand + lBand + gBand + pBand) / 4) * 2) / 2;
+
+      evaluationJSON.fluency_score = fBand;
+      evaluationJSON.lexical_score = lBand;
+      evaluationJSON.grammar_score = gBand;
+      evaluationJSON.pronunciation_score = pBand;
+      evaluationJSON.overall_band = overallBand;
+      evaluationJSON.total_score = overallBand;
+      evaluationJSON.cefr_level =
+        evaluationJSON.cefr_equivalent ||
+        evaluationJSON.cefr_level ||
+        (overallBand >= 8.5 ? 'C2' : overallBand >= 7.0 ? 'C1' : overallBand >= 5.5 ? 'B2' : overallBand >= 4.0 ? 'B1' : 'A2');
     } else {
+      const fScore = Number(evaluationJSON.fluency_score) || 0;
+      const lScore = Number(evaluationJSON.lexical_score) || 0;
+      const gScore = Number(evaluationJSON.grammar_score) || 0;
+      const pScore = Number(evaluationJSON.pronunciation_score) || 0;
       // Calculate total score based on the 4 criteria
-      const totalScore = Math.round(
-        ((evaluationJSON.fluency_score || 0) +
-         (evaluationJSON.lexical_score || 0) +
-         (evaluationJSON.grammar_score || 0) +
-         (evaluationJSON.pronunciation_score || 0)) / 4
-      );
+      const totalScore = Math.round((fScore + lScore + gScore + pScore) / 4);
+      evaluationJSON.fluency_score = fScore;
+      evaluationJSON.lexical_score = lScore;
+      evaluationJSON.grammar_score = gScore;
+      evaluationJSON.pronunciation_score = pScore;
       evaluationJSON.total_score = totalScore;
+      evaluationJSON.cefr_level =
+        evaluationJSON.cefr_level ||
+        (totalScore >= 65 ? 'C1' : totalScore >= 51 ? 'B2' : totalScore >= 38 ? 'B1' : 'Below B1');
     }
 
     // Dispatch to Telegram (run in background using waitUntil to prevent 504 timeouts)

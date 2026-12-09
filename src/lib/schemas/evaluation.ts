@@ -14,12 +14,12 @@ export const evaluationSchema = z.object({
   groupName: z.string().min(1).max(200),
   teacherName: z.string().min(1).max(200),
   sessionToken: z.string().min(1), // signed JWT — never the raw passcode
-  overallScore: z.number().min(0).max(75), // UZBMB max is 75
-  fluencyScore: z.number().min(0).max(75).optional(),
-  lexicalScore: z.number().min(0).max(75).optional(),
-  grammarScore: z.number().min(0).max(75).optional(),
-  pronunciationScore: z.number().min(0).max(75).optional(),
-  overallBand: z.string(),
+  overallScore: z.coerce.number().min(0).max(75), // UZBMB max is 75, IELTS max is 9.0
+  fluencyScore: z.coerce.number().min(0).max(75).nullable().optional(),
+  lexicalScore: z.coerce.number().min(0).max(75).nullable().optional(),
+  grammarScore: z.coerce.number().min(0).max(75).nullable().optional(),
+  pronunciationScore: z.coerce.number().min(0).max(75).nullable().optional(),
+  overallBand: z.string().min(1).catch('-'),
   examType: z.enum(['speaking', 'writing']).optional().default('speaking'),
   evaluation: z.record(z.string(), z.any()), // Accommodate both speaking and writing schemas
 });
